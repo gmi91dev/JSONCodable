@@ -9,18 +9,18 @@ import Foundation
 
 extension Bool: JCDefaultable {
     
-    public init(_ v: Int) {
-        let tmp: Bool = v <= 0 ? false : true
+    public init(intValue: Int) {
+        let tmp: Bool = intValue <= 0 ? false : true
         self.init(tmp)
     }
     
-    public init(_ v: Double) {
-        let tmp: Bool = v <= 0.0 ? false : true
+    public init(doubleValue: Double) {
+        let tmp: Bool = doubleValue <= 0.0 ? false : true
         self.init(tmp)
     }
     
-    public init(_ v: String) {
-        let tmp: Bool = v.lowercased() == "true" ? true : false
+    public init(stringValue: String) {
+        let tmp: Bool = stringValue.lowercased() == "true" ? true : false
         self.init(tmp)
     }
     
