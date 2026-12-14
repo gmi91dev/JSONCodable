@@ -1,2 +1,205 @@
 # JSONCodable
-A Swift Codable Extension
+
+[![Swift 6.1+](https://img.shields.io/badge/Swift-6.1%2B-orange)](https://www.swift.org)
+[![Platforms](https://img.shields.io/badge/Platforms-iOS%2013%2B%20%7C%20macOS%2010.15%2B-blue)](https://www.swift.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
+基于 Swift 宏的容错 JSON 编解码库。
+
+原生 `Codable` 遇到字段缺失或类型不匹配就会抛错，整个模型解析失败。`@JCCodable` 生成的解码代码会
+**自动兜底**（缺失、null、类型漂移、非法枚举），同时保持与 `JSONDecoder` / `JSONEncoder` 完全兼容。
+
+```swift
+@JCCodable
+struct Person: Codable {
+    var name: String = ""
+    var age: Int = 0
+    // 无初始值 = 必填
+    var id: String            
+}
+
+let person = try JSONDecoder().decode(Person.self, from: data)
+```
+
+---
+
+## 特性
+
+| | |
+|---|---|
+| **容错解码** | 缺 key / null / 类型漂移 / 非法枚举 → 属性初始值 |
+| **必填字段** | 无初始值的属性 → 缺失即抛错 |
+| **枚举零配置** | String / Int 枚举、`RawRepresentable` 结构体，自动转换原始值 |
+| **格式化** | `@JCFormat` 9 个内置格式 + `.custom(转换器)`；日期手写解析（快两个数量级） |
+| **Key 别名** | `@JCAlias("user_id", "userId")`，支持嵌套路径 |
+| **字段排除** | `@JCIgnored`，被排除的属性不需要是 `Codable` |
+| **解码回调** | `didFinishMapping()` |
+| **任意 JSON** | `JCAny` —— 精确区分 int / double / bool，避开 `NSNumber` 污染 |
+| **诊断** | `JCDiagnostics` 逐字段报告缺失、强转、兜底（默认关闭，零开销） |
+| **双向转换** | 解码与编码对称，格式化与转换器两个方向都生效 |
+| **嵌套路径提取** | `User.decode(atPath: "data.user", from: data)` |
+| **性能** | 干净数据与原生 `Codable` 基本持平 |
+
+---
+
+## 要求
+
+- Swift 6.1+（Xcode 16.3+）
+- iOS 13+ / macOS 10.15+
+- 宏插件依赖 swift-syntax，由 SwiftPM 自动构建（首次约十几秒，之后走缓存）
+
+---
+
+## 安装
+
+### Swift Package Manager
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "1.0.0"),
+]
+```
+
+```swift
+import JSONCodable
+```
+
+---
+
+## 快速开始
+
+```swift
+import JSONCodable
+
+enum Gender: String, Codable { case male, female, unknown }
+
+@JCCodable
+struct Person: Codable {
+    var name: String = ""
+    var age: Int = 0
+    var gender: Gender = .unknown
+
+    @JCFormat(.iso8601)
+    var createdAt: Date = .init()
+
+    @JCIgnored
+    var cache: [String: Any] = [:]
+
+    @JCAlias("user_id", "userId")
+    var id: String = ""
+
+    // 无初始值 = 必填
+    var required: String
+}
+```
+
+```json
+{"name": 123, "age": "18", "gender": "nope", "user_id": "A1", "required": "R"}
+```
+
+```swift
+let p = try JSONDecoder().decode(Person.self, from: data)
+// p.name == "123"   （类型漂移强转）
+// p.age == 18       （"18" → 18）
+// p.gender == .unknown  （非法枚举 → 初始值）
+// p.id == "A1"      （别名命中）
+// p.createdAt == 1970-01-01（缺失 → 初始值）
+```
+
+---
+
+## 核心用法
+
+### 属性语义
+
+| 写法 | 缺失 / null / 类型不符时 |
+|---|---|
+| `var x: Int = 0` | 用 `0` |
+| `var x: Int?` | 用 `nil` |
+| `var x: Int` | **抛错**（`keyNotFound`） |
+
+### 格式化
+
+```swift
+@JCCodable
+struct Order: Codable {
+    @JCFormat(.iso8601)                    
+    var createdAt: Date = .init()
+    @JCFormat(.date("yyyy-MM-dd"))         
+    var birthday:  Date = .init()
+    @JCFormat(.timestampMillis)            
+    var updatedAt: Date = .init()
+    @JCFormat(.base64)                     
+    var avatar:    Data = .init()
+    @JCFormat(.number(digits: 2))          
+    var price: Double = 0
+}
+```
+
+自定义转换器：
+
+```swift
+struct FenToYuan: JCValueTransformer {
+    func transformFromJSON(_ value: JCAny) -> Any? {
+        value.intValue.map { Decimal($0) / 100 }
+    }
+    func transformToJSON(_ value: Any) -> JCAny? {
+        (value as? Decimal).map { JCAny(Int($0 * 100)) }
+    }
+}
+
+@JCCodable
+struct Order: Codable {
+    @JCFormat(.custom(FenToYuan()))
+    var price: Decimal = 0
+}
+```
+
+### 任意 JSON
+
+```swift
+@JCCodable
+struct Response: Decodable {
+    var code: Int = 0
+    var data: JCAny = .null
+    var list: [JCAny] = []
+}
+
+data.stringValue / data.intValue / data.boolValue / data.arrayValue / data.objectValue
+```
+
+### 嵌套路径
+
+```swift
+let user = User.decode(atPath: "data.user", from: data)
+```
+
+### 诊断
+
+```swift
+JCDiagnostics.isEnabled = true
+JCDiagnostics.reporter = { print($0.summary) }
+```
+
+```
+────── [JSONCodable] Person ──────
+  name                 Expected String, got Int(123) → coerced
+  age                  Key not found → using default value
+──────────────────────────────────
+2 issue(s)
+```
+
+---
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [使用指南](Document/Usage.md) | 全部能力、语义与注意事项 |
+| [设计文档](Document/Design.md) | 架构、机制与实测数据 |
+
+---
+
+## 许可
+
+[MIT](LICENSE)
