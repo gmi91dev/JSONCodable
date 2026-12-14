@@ -8,36 +8,33 @@
 import Foundation
 import JSONCodable
 
-struct Student: JCCodeDefaultable {
-    
-    static var defaultValue = Student(info: Person(name: "", age: 0, gender: Person.Gender.unknown, isLocal: false, title: "", workState: Person.WorkState.defaultValue), scores: [Score.defaultValue])
-    
-//    @JCDefault<Person>
-    var info: Person
+@JCCodable
+struct Student: Codable {
+    var info: Person = Person()
     var scores: [Score] = [Score]()
     var parents: [Person]?
-    
+
+    @JCFormat(.iso8601)
+    var updatedAt: Date = Date(timeIntervalSince1970: 0)
+
+    @JCIgnored
+    var cache: [String: Any] = [:]
 }
 
-struct Score: JCCodeDefaultable {
-    
-    static var defaultValue = Score(title: "", point: 0.0)
-    
-    var title: String
-    var point: Double
-    
+@JCCodable
+struct Score: Codable {
+    var title: String = ""
+    var point: Double = 0.0
 }
 
-struct Person: JCCodable {
+@JCCodable
+struct Person: Codable {
     
-    enum Gender: String, JCCodeDefaultable {
-        static var defaultValue = Gender.unknown
+    enum Gender: String, Codable {
         case male, female, unknown
     }
     
-    struct WorkState: RawRepresentable, JCCodeDefaultable {
-        
-        static var defaultValue = WorkState(rawValue: "")
+    struct WorkState: RawRepresentable, Codable {
         
         static let working = WorkState(rawValue: "1")
         static let nowork = WorkState(rawValue: "-1")
@@ -48,27 +45,13 @@ struct Person: JCCodable {
         
     }
     
-//    static var defaultValue = Person(name: "", age: 0, gender: Person.Gender.unknown, isLocal: false, title: "", workState: WorkState.defaultValue)
-    
-    @JCDefault.Null
-    var name: String
-    
-    @JCDefault.IntZero
-    var age: Int
-    
-    @JCDefault<Gender>
-    var gender: Gender
-    
-    @JCDefault.False
-    var isLocal: Bool
-    
-    @JCDefault.Empty
-    var title: String
-    
-    @JCDefault<WorkState>
-    var workState: WorkState
-    
-    var desc = ""
+    var name: String = ""
+    var age: Int = 0
+    var gender: Gender = .unknown
+    var isLocal: Bool = false
+    var title: String = ""
+    @JCAlias("work_state")
+    var workState: WorkState = .unknown
     
     var workStateDesc: String {
         switch workState.rawValue {
@@ -94,12 +77,4 @@ struct Person: JCCodable {
         }
     }
     
-    enum CodingKeys: String, CodingKey {
-            case name, age, isLocal, title, workState = "work_state", gender
-    }
-    
 }
-
-
-
-
