@@ -39,9 +39,7 @@ extension KeyedEncodingContainer {
 
     /// 用 `@JCFormat` 写字段。
     /// 转换器返回 nil 时抛错 —— 编码结果不能静默丢字段。
-    public mutating func jcEncodeFormatted<T>(_ value: T,
-                                              forKey key: Key,
-                                              format: JCFormat) throws {
+    public mutating func jcEncodeFormatted<T>(_ value: T, forKey key: Key, format: JCFormat) throws {
         guard let jc = format.transformToJSON(value) else {
             throw EncodingError.invalidValue(value, .init(
                 codingPath: codingPath + [key],
