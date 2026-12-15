@@ -84,6 +84,18 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 
 Swift 自带的 Codable 合成会忽略属性初始值；`@JCCodable` 把初始值当作默认值。
 
+### 自定义 CodingKeys
+
+自己声明 `enum CodingKeys` 时，宏**直接用你的**，并按下面的规则把属性对上 case：
+
+| 情况 | 结果 |
+|---|---|
+| 属性名与 case 名一致 | 用这个 case |
+| case 的 rawValue 等于属性名 | 用这个 case |
+| 都对不上 | 该属性**不参与编解码**（保持初始值） |
+
+> 最后一条与 Swift 原生行为一致：没有对应 case 的属性本来就不会被编码。
+
 ---
 
 ## 容错行为
@@ -363,6 +375,12 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 2 issue(s)
 ```
 
+编码失败（`toJSONString()` 返回 `nil`）的原因走另一个通道：
+
+```swift
+JCDiagnostics.encodingFailureHandler = { error in print(error) }
+```
+
 六种诊断类型：
 
 | Kind | 何时产生 |
@@ -418,6 +436,9 @@ person.toDictionary()
 | 限制 | 说明 |
 |---|---|
 | **模型必须在文件作用域** | `@JCCodable` 不能在函数内的局部类型上用（依附宏生成 extension） |
+| **只支持 struct / enum** | class 的 `init(from:)` 不能在 extension 里声明 —— 用 `@JCCodable` 会给出编译期警告 |
+| **必须声明协议** | 类型要写 `: Codable` / `: Decodable` / `: Encodable`，否则宏只生成 `CodingKeys` 并给出警告 |
+| `let` 属性不参与编解码 | 它是常量（已有初始值就是初始化完成），要参与就写 `var` |
 | `@JCFormat` / `@JCIgnored` / `@JCAlias` 必须配合 `@JCCodable` | 它们是空宏，单独写不生效也不报错 |
 | 属性注解必须写在**类型体内** | 写在 extension 里宏看不到 |
 | `didFinishMapping()` 必须在类型体内声明 | 同上 |

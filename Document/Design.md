@@ -214,9 +214,26 @@ struct Response: Decodable {
 | 子模型整体类型不符 | 子模型降级为默认值（不丢父模型） |
 | 数组元素类型不符 | 该元素用默认值，不影响其他元素 |
 | 无初始值的属性缺失 | **抛错**（必填字段语义） |
+| 无初始值的属性为 null | **抛错** `valueNotFound` |
+| 无初始值的属性类型转不了 | **抛错** `typeMismatch` |
 | `JCAny` 属性收到任意结构 | 原样接收（不丢模型） |
 | `JCAny` 属性的结构不符 | 按容错规则降级（见 §6.5.7） |
 | 编码时值无法被 JSON 表达（如 `Double.nan`） | `toJSONString()` 返回 `nil`，诊断系统记录原因 |
+
+### 4.2.1 必填字段的错误语义
+
+必填字段（无初始值）解不到时，**按原因区分**抛不同的错误：
+
+| 情况 | 抛出的错误 |
+|---|---|
+| key 不存在 | `DecodingError.keyNotFound` |
+| 值为 null | `DecodingError.valueNotFound` |
+| 值在但类型转不了 | `DecodingError.typeMismatch` |
+
+> ⚠️ 之前一律抛 `keyNotFound` —— 后端把字段类型改掉时，用户看到的是
+>    "key 不存在"，排查方向会被直接带偏（去查后端是不是没发这个字段）。
+
+> 注：类型漂移**能强转**时不算错（`"18"` → `Int 18`），必填只管「在不在」。
 
 ### 4.3 完整 API 表面
 
@@ -360,7 +377,7 @@ extension Person {
 |---|---|
 | `var x: T = 默认值` | 容错取值，缺失/null/不匹配 → 用初始值 |
 | `var x: T`（无初始值） | 严格 `try container.decode(T.self, forKey:)`，缺失则抛错 |
-| `let x: T = 默认值` | 同 `var`（init 内可赋值 `let`） |
+| `let x: T = 默认值` | **跳过**（常量：已有初始值就是初始化完成，init 里不能再赋值） |
 | `var x: T? = nil` | 容错取值；缺失 → nil；`?? 初始值` |
 | `static` / `class` 属性 | 跳过 |
 | **`@JCIgnored` 标注** | **跳过**（编解码都不参与，且**不要求类型是 Codable**） |
@@ -379,11 +396,15 @@ extension Person {
   - case 的 rawValue 等于属性名 → 用该 case
   - 都匹配不上 → 跳过该属性（用户显式排除了）
 
+> 跳过的属性保持初始值、不参与编解码 —— 与 Swift 原生行为一致
+> （没有对应 case 的属性本来就不会被编码）。
+
 ### 5.5 类型特化映射
 
 | 属性类型 | 生成调用 |
 |---|---|
-| `Int` / `Int8`~`Int64` / `UInt`~`UInt64` | `jcDecodeInt(forKey:)`（后续扩展专用版本） |
+| `Int` | `jcDecodeInt(forKey:)` |
+| `Int8`~`Int64` / `UInt`~`UInt64` | `jcDecodeInteger(forKey:)`（走 `Int` 快路径再精确转换，**越界按类型不符处理**，不截断） |
 | `String` | `jcDecodeString(forKey:)` |
 | `Double` / `Float` / `CGFloat` | `jcDecodeDouble(forKey:)` / `jcDecodeFloat(forKey:)` |
 | `Bool` | `jcDecodeBool(forKey:)` |
@@ -497,6 +518,13 @@ func jcProbe(_ key: Key) -> JCProbe {
     return contains(key) ? .null : .missing
 }
 ```
+
+#### 线程隔离
+
+模型栈和诊断累积都是**按线程隔离**的（`Thread.current.threadDictionary`）。
+
+> ⚠️ 之前是进程级全局：两个线程并发解码会互相串 —— 模型名张冠李戴、
+>    一方清空另一方的诊断。解码是同步的、不会跨线程，所以按线程隔离就够。
 
 #### 嵌套模型
 
@@ -757,14 +785,14 @@ extension Encodable {
 
 ```swift
 extension Order {
-    static let jcFmt_url       = JCFormat.custom(JCURLTransformer(prefix: "https://"))
-    static let jcFmt_createdAt = JCFormat.iso8601
+    static let jcFmtUrl       = JCFormat.custom(JCURLTransformer(prefix: "https://"))
+    static let jcFmtCreatedAt = JCFormat.iso8601
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try c.encode(Self.jcFmt_url.transformToJSON(url)!, forKey: .url)
-        try c.encode(Self.jcFmt_createdAt.transformToJSON(createdAt)!, forKey: .createdAt)
+        try c.encode(Self.jcFmtUrl.transformToJSON(url)!, forKey: .url)
+        try c.encode(Self.jcFmtCreatedAt.transformToJSON(createdAt)!, forKey: .createdAt)
     }
 }
 ```
@@ -805,7 +833,9 @@ extension Order {
 | 值无法被 JSON 表达（如 `Double.nan`） | `JSONEncoder` 抛 `EncodingError.invalidValue` |
 | `toJSONString()` / `toJSONData()` | 返回 `nil`（不抛） |
 | `toDictionary()` | 返回 `nil` |
-| 诊断系统 | 记录失败原因（复用 §6 的诊断通道） |
+| 诊断系统 | 通过 `JCDiagnostics.encodingFailureHandler` 把失败原因交出去 |
+
+> 编码不走模型栈（`Report` 是解码侧的概念），所以单独一个通道。
 
 ### 6.6.6 实测
 
@@ -1393,7 +1423,7 @@ struct Order: Codable {
         └─ .custom(转换器)                          → 用户实现
         │
         ▼
-   静态常量 static let jcFmt_x: JCFormat = ...
+   静态常量 static let jcFmtXxx: JCFormat = ...
         │
         ▼
    jcDecode(_:forKey:transformer:)  →  transformFromJSON / transformToJSON
@@ -1418,7 +1448,7 @@ struct Order: Codable {
 
 ```swift
 extension Order {
-    static let jcFmt_price: JCFormat = .custom(FenToYuan())
+    static let jcFmtPrice: JCFormat = .custom(FenToYuan())
 }
 ```
 
@@ -1520,17 +1550,17 @@ public struct JCFormat: JCValueTransformer, Sendable {
 
 ```swift
 extension Order {
-    private static let jcFmt_createdAt: JCFormat = .iso8601
+    private static let jcFmtCreatedAt: JCFormat = .iso8601
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.createdAt = try c.jcDecodeFormatted(Date.self, forKey: .createdAt,
-                                                 Self.jcFmt_createdAt) ?? .init()
+                                                 Self.jcFmtCreatedAt) ?? .init()
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(JCFormatCodec.encode(createdAt, with: Self.jcFmt_createdAt)!,
+        try c.encode(JCFormatCodec.encode(createdAt, with: Self.jcFmtCreatedAt)!,
                      forKey: .createdAt)
     }
 }
@@ -1571,7 +1601,11 @@ extension A                        extension B
 | `Encodable` | — | **不生成**（编译器合成） |
 | `Codable` | **无** | `init(from:)`（encode 交给编译器合成） |
 | `Codable` | **有** | `init(from:)` + **`encode(to:)`** |
-| 都没有 | — | 编译期报错（宏无用武之地） |
+| 都没有 | — | 只生成 `CodingKeys` + **编译期警告**（类型没有编解码能力） |
+
+> 访问级别跟类型走：`public` 类型生成 `public extension`。
+> 否则编译器会报 `initializer 'init(from:)' must be declared public`
+> —— 普通模块里必现（测试 target 编译带 `-enable-testing`，反而看不出来）。
 
 **要点**：只有当「需要格式逻辑」时才生成 `encode(to:)`，其它情况让编译器合成 —— 保持宏的最小干预。
 

@@ -28,7 +28,7 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 | | |
 |---|---|
 | **容错解码** | 缺 key / null / 类型漂移 / 非法枚举 → 属性初始值 |
-| **必填字段** | 无初始值的属性 → 缺失即抛错 |
+| **必填字段** | 无初始值的属性 → 按原因抛 `keyNotFound` / `valueNotFound` / `typeMismatch` |
 | **枚举零配置** | String / Int 枚举、`RawRepresentable` 结构体，自动转换原始值 |
 | **格式化** | `@JCFormat` 9 个内置格式 + `.custom(转换器)`；日期手写解析（快两个数量级） |
 | **Key 别名** | `@JCAlias("user_id", "userId")`，支持嵌套路径 |
@@ -144,7 +144,7 @@ struct FenToYuan: JCValueTransformer {
         value.intValue.map { Decimal($0) / 100 }
     }
     func transformToJSON(_ value: Any) -> JCAny? {
-        (value as? Decimal).map { JCAny(Int($0 * 100)) }
+        (value as? Decimal).map { JCAny(NSDecimalNumber(decimal: $0 * 100).intValue) }
     }
 }
 
