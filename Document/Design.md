@@ -1074,6 +1074,14 @@ extension User {
 
 别名路径复用同一套强转，所以 `"42"` → `Int` 42、`1` → `Bool` true 在别名上同样生效。
 
+**枚举也一样**：`RawRepresentable` 的别名走的是 `jcDecodeAlias` 的重载特化，
+原始值类型不匹配时会按 `RawValue` 强转（`"1"` → Int 枚举 1）。
+
+```swift
+@JCAlias("pay_type")
+var payChannel: PayChannel = .none   // JSON: "pay_type": "1" -> .alipay
+```
+
 #### 实测（9 个场景，全过）
 
 ```

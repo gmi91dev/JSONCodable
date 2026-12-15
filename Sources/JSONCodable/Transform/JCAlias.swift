@@ -124,10 +124,48 @@ extension Decoder {
         return a.isEmpty ? nil : a.map(JCAny.init)
     }
 
-    /// 泛型（模型 / 集合 / 枚举等）
+    /// 泛型（模型 / 集合等）
     public func jcDecodeAlias<T: Decodable>(_ type: T.Type, aliases: [String]) -> T? {
         jcFirstAlias(aliases) { c, k in
             try? c.decodeIfPresent(type, forKey: k)
         }
+    }
+
+    /// 枚举 / `RawRepresentable` 的超集版本：**别名命中后也做原始值强转**
+    ///
+    /// 与 `jcDecodeValue` 的 RawRepresentable 重载保持一致：
+    /// 先按类型直接解；解不了就拿原始 JSON 值，按 `RawValue` 重建。
+    ///
+    /// ⚠️ 不能在这里再调 `jcDecodeAlias(type, aliases:)` —— 那样会被重载解析选中自己，
+    ///    变成无限递归。直接走 `jcFirstAlias` 走一遍普通解码。
+    public func jcDecodeAlias<T>(_ type: T.Type, aliases: [String]) -> T?
+        where T: RawRepresentable & Decodable, T.RawValue: Codable {
+
+        // ① 原始值类型匹配 -> 直接解
+        if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(type, forKey: k) }) {
+            return v
+        }
+
+        // ② 类型不匹配 -> 拿到原始 JSON 值，按 RawValue 的类型重建
+        guard let raw = jcFirstAliasRaw(aliases) else { return nil }
+
+        // 原始值是 String
+        if T.RawValue.self == String.self,
+           let s = JCCoerce.toString(raw),
+           let rv = s as? T.RawValue,
+           let v = T(rawValue: rv) {
+            return v
+        }
+
+        // 原始值是 Int
+        if T.RawValue.self == Int.self,
+           let i = JCCoerce.toInt(raw),
+           let rv = i as? T.RawValue,
+           let v = T(rawValue: rv) {
+            return v
+        }
+
+        // ③ 非法原始值 -> nil（调用方用属性默认值兜底）
+        return nil
     }
 }

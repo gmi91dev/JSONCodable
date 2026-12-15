@@ -118,6 +118,22 @@ struct AliasModel: Codable {
     #expect(c.issues.isEmpty)
 }
 
+enum AliasPayChannel: Int, Codable {
+    case none = 0, alipay = 1, wechat = 2
+}
+
+@JCCodable
+struct AliasEnumModel: Codable {
+    @JCAlias("pay_type")
+    var payChannel: AliasPayChannel = .none
+}
+
+@Test func 别名命中后枚举也做强转() throws {
+    // 标准名缺失、走别名：别名拿到的是字符串 "1"，Int 枚举要能强转成 1
+    let m = try JSONDecoder().decode(AliasEnumModel.self, from: Data("{\"pay_type\":\"1\"}".utf8))
+    #expect(m.payChannel == .alipay)
+}
+
 @Test func 别名也没命中才算缺失() throws {
     let c = ReportCollector(level: .info)
     _ = try JSONDecoder().decode(AliasModel.self, from: Data("{}".utf8), collector: c)

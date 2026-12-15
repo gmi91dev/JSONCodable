@@ -262,6 +262,7 @@ struct User: Codable {
 3. 别名支持 `a.b.c` 嵌套路径
 4. 全都不中 → 走默认值
 5. **编码只写标准名** —— 天然对称
+6. **别名同样走强转** —— `"42"` → `Int` 42、`1` → `Bool` true、枚举原始值类型不匹配也会转换
 
 > ⚠️ 如果设置了 `JSONDecoder.keyDecodingStrategy = .convertFromSnakeCase`，别名要写成
 > **转换后**的形态（`"userId"` 而不是 `"user_id"`）。
