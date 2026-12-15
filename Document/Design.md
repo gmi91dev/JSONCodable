@@ -2079,7 +2079,7 @@ targets: [
 ### 9.2 分发方式：SPM
 
 ```swift
-.package(url: "https://github.com/<org>/JSONCodable.git", from: "0.1.0")
+.package(url: "https://github.com/<org>/JSONCodable.git", from: "0.2.0")
 ```
 
 消费者零配置：宏插件由 SwiftPM 自动编译，不需要任何 flag。

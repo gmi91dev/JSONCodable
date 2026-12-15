@@ -28,7 +28,7 @@ JSONCodable 是一个基于 Swift 宏的容错 JSON 编解码库。它生成的 
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.1.0"),
+    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.2.0"),
 ]
 ```
 
