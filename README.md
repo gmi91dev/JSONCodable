@@ -56,7 +56,7 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.2.0"),
+    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.1.0"),
 ]
 ```
 
