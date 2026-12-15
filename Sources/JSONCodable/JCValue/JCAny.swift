@@ -121,18 +121,24 @@ extension JCAny {
     }
     
     /// 数组（单值会自动包成 1 元素数组）
+    ///
+    /// ⚠️ 值是「字符串化的 JSON」时会二次解析（与 `jcDecodeAnyArray` 一致）。
     public var arrayValue: [JCAny]? {
-        guard case .array = storage else {
-            if storage.isNull { return [] }
-            return [JCAny(storage)]
+        let unwrapped = storage.unwrapped
+        guard case .array = unwrapped else {
+            if unwrapped.isNull { return [] }
+            return [JCAny(unwrapped)]
         }
-        return storage.asArray.map(JCAny.init)
+        return unwrapped.asArray.map(JCAny.init)
     }
     
     /// 对象（数组会自动取第一个元素）
+    ///
+    /// ⚠️ 值是「字符串化的 JSON」时会二次解析（与 `jcDecodeAnyObject` 一致）。
     public var objectValue: [String: JCAny]? {
-        let o = storage.asObject
-        return o.isEmpty && !storage.isObjectLike ? nil : o.mapValues(JCAny.init)
+        let unwrapped = storage.unwrapped
+        let o = unwrapped.asObject
+        return o.isEmpty && !unwrapped.isObjectLike ? nil : o.mapValues(JCAny.init)
     }
     
     /// 原始数据类型：提供 Foundation 原生类型

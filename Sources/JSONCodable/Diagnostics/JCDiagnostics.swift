@@ -84,36 +84,60 @@ public enum JCDiagnostics {
     /// 每次顶层模型解析完成后回调一次
     nonisolated(unsafe) public static var reporter: (@Sendable (Report) -> Void)?
     
+    /// 编码失败时的回调
+    ///
+    /// ⚠️ 编码不走模型栈（`Report` 是解码侧的概念），所以单独一个通道。
+    ///   `toJSONString()` / `toJSONData()` 返回 nil 时，原因从这里拿。
+    nonisolated(unsafe) public static var encodingFailureHandler: (@Sendable (Error) -> Void)?
+    
 }
 
 extension JCDiagnostics {
     
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var modelStack: [String] = []
-    nonisolated(unsafe) private static var records: [Diagnostic] = []
+    /// 诊断上下文的 key（存在 `Thread.current.threadDictionary` 里）
+    private enum ContextKey {
+        static let stack = "JSONCodable.modelStack"
+        static let records = "JSONCodable.records"
+    }
+    
+    /// 模型栈：**按线程隔离**
+    ///
+    /// ⚠️ 之前是进程级全局 —— 两个线程并发解码会互相串：
+    ///    模型名张冠李戴、一方清空另一方的诊断。
+    ///    解码是同步的，不会跨线程，所以按线程隔离就够了。
+    private static var modelStack: [String] {
+        get { Thread.current.threadDictionary[ContextKey.stack] as? [String] ?? [] }
+        set { Thread.current.threadDictionary[ContextKey.stack] = newValue }
+    }
+    
+    /// 累积的诊断：**按线程隔离**（理由同 `modelStack`）
+    private static var records: [Diagnostic] {
+        get { Thread.current.threadDictionary[ContextKey.records] as? [Diagnostic] ?? [] }
+        set { Thread.current.threadDictionary[ContextKey.records] = newValue }
+    }
     
     /// 进入一个模型的 `init(from:)`
     @inline(__always)
     public static func beginModel(_ name: String) {
         guard _enabled else { return }
         
-        lock.lock()
-        modelStack.append(name)
-        if modelStack.count == 1 { records.removeAll(keepingCapacity: true) }
-        lock.unlock()
+        var stack = modelStack
+        stack.append(name)
+        if stack.count == 1 { records.removeAll(keepingCapacity: true) }
+        modelStack = stack
     }
     
     /// 离开一个模型的 `init(from:)`；栈空时出报告
     public static func endModel() {
         guard _enabled else { return }
         
-        lock.lock()
-        let wasTop = modelStack.count == 1
-        let name = modelStack.last ?? ""
-        if !modelStack.isEmpty { modelStack.removeLast() }
+        var stack = modelStack
+        let wasTop = stack.count == 1
+        let name = stack.last ?? ""
+        if !stack.isEmpty { stack.removeLast() }
         let snapshot = wasTop ? records : []
         if wasTop { records.removeAll(keepingCapacity: true) }
-        lock.unlock()
+        modelStack = stack
         
         guard wasTop else { return }
         let report = Report(modelName: name, diagnostics: snapshot)
@@ -125,15 +149,13 @@ extension JCDiagnostics {
         guard _enabled else { return }
         
         let d = Diagnostic(kind: kind, modelName: model, propertyName: property, expectedType: expected, actualType: actual, detail: detail)
+        // 先入队再回调：`drain()` 在 handler 里能取到当前这条
+        records.append(d)
         handler?(d)
-        lock.lock(); records.append(d); lock.unlock()
     }
     
     /// 取走当前累积的诊断（不触发 reporter）
     public static func drain() -> [Diagnostic] {
-        lock.lock()
-        defer { lock.unlock() }
-        
         let out = records
         records.removeAll(keepingCapacity: true)
         return out
@@ -143,9 +165,6 @@ extension JCDiagnostics {
     @inline(__always)
     public static func currentModel() -> String {
         guard _enabled else { return "" }
-        
-        lock.lock()
-        defer { lock.unlock() }
         
         return modelStack.last ?? ""
     }

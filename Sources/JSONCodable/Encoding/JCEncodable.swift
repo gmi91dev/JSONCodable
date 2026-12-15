@@ -11,15 +11,25 @@ import Foundation
 extension Encodable {
 
     /// 编码成 JSON 字符串
+    ///
+    /// - 失败返回 nil，原因通过 `JCDiagnostics.encodingFailureHandler` 拿。
     public func toJSONString(options: JSONEncoder.OutputFormatting = []) -> String? {
         guard let data = toJSONData(options: options) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
+    /// 编码成 JSON 数据
+    ///
+    /// - 失败返回 nil，原因通过 `JCDiagnostics.encodingFailureHandler` 拿。
     public func toJSONData(options: JSONEncoder.OutputFormatting = []) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = options
-        return try? encoder.encode(self)
+        do {
+            return try encoder.encode(self)
+        } catch {
+            JCDiagnostics.encodingFailureHandler?(error)
+            return nil
+        }
     }
 
     /// 编码成 Foundation 字典（调试 / 旧接口兼容用）

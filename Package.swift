@@ -37,7 +37,15 @@ let package = Package(
 
         .testTarget(
             name: "JSONCodableTests",
-            dependencies: ["JSONCodable"]
+            dependencies: [
+                "JSONCodable",
+                // 宏插件：测试要直接断言「宏展开出了什么代码」
+                "JSONCodableMacros",
+                .product(name: "SwiftParser", package: "swift-syntax"),
+                .product(name: "SwiftSyntax", package: "swift-syntax"),
+                .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+                .product(name: "SwiftSyntaxMacroExpansion", package: "swift-syntax"),
+            ]
         ),
     ]
 )

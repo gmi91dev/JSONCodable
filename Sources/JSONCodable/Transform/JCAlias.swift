@@ -79,6 +79,15 @@ extension Decoder {
         return JCCoerce.toInt(raw)
     }
 
+    /// 其它整型（Int8 / Int16 / Int32 / Int64 / UInt …）
+    ///
+    /// 越界视为类型不符（返回 nil），不截断。
+    public func jcDecodeAliasInteger<T: BinaryInteger>(aliases: [String]) -> T? {
+        guard let raw = jcFirstAliasRaw(aliases) else { return nil }
+        guard let v = JCCoerce.toInt(raw) else { return nil }
+        return T(exactly: v)
+    }
+
     public func jcDecodeAliasDouble(aliases: [String]) -> Double? {
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         return JCCoerce.toDouble(raw)

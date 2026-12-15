@@ -17,7 +17,7 @@ import SwiftSyntaxMacros
 
 /// 属性在编解码中的角色
 enum PropertyRole {
-    /// 跳过（@JCIgnored / lazy / 计算属性 / let 无初始值 / static / 属性包装器）
+    /// 跳过（@JCIgnored / lazy / 计算属性 / let / static / 属性包装器）
     case skip
     /// 有初始值 —— 缺失 / null / 类型不符都兜底
     case optional
@@ -28,11 +28,39 @@ enum PropertyRole {
 /// 解码入口的形态
 enum DecodeKind {
     case int, double, float, bool, string
+    /// Int8 / Int16 / Int32 / Int64 / UInt … —— 走 Int 快路径再精确转换
+    case integer
     case any, anyObject, anyArray
     // jcDecodeValue(T.self, forKey:)
     case generic
     // jcDecodeFormatted(T.self, forKey:, format)
     case formatted
+}
+
+/// 用户自己声明的 `CodingKeys` 里的一个 case
+struct CodingKeyCase: Equatable {
+    /// case 名（源码标识符）
+    let name: String
+    /// 显式 rawValue；没写时为 nil（隐式 rawValue 等于 case 名）
+    let rawValue: String?
+}
+
+/// 用户自己声明的 `enum CodingKeys`
+struct CodingKeysInfo {
+
+    /// 所有 case（按声明顺序）
+    let cases: [CodingKeyCase]
+
+    /// 属性名 -> 该属性使用的 case 名
+    ///
+    /// - 属性名与 case 名一致 -> 用这个 case
+    /// - case 的 rawValue 等于属性名 -> 用这个 case
+    /// - 都对不上 -> nil：**该属性被用户排除，不参与编解码**
+    func caseName(forProperty property: String) -> String? {
+        if let c = cases.first(where: { $0.name == property }) { return c.name }
+        if let c = cases.first(where: { $0.rawValue == property }) { return c.name }
+        return nil
+    }
 }
 
 struct ClassifiedProperty {
@@ -83,7 +111,37 @@ enum PropertyClassifier {
         }
         return []
     }
-    
+
+    /// 解析用户自己声明的 `enum CodingKeys`
+    ///
+    /// - 用户没声明 -> nil（宏自己生成一个）
+    static func codingKeys(in declaration: some DeclGroupSyntax) -> CodingKeysInfo? {
+        for member in declaration.memberBlock.members {
+            guard let enumDecl = member.decl.as(EnumDeclSyntax.self) else { continue }
+            guard enumDecl.name.text == "CodingKeys" else { continue }
+
+            var cases: [CodingKeyCase] = []
+            for caseMember in enumDecl.memberBlock.members {
+                guard let caseDecl = caseMember.decl.as(EnumCaseDeclSyntax.self) else { continue }
+                for element in caseDecl.elements {
+                    cases.append(CodingKeyCase(name: element.name.text,
+                                              rawValue: rawValue(of: element)))
+                }
+            }
+            return CodingKeysInfo(cases: cases)
+        }
+        return nil
+    }
+
+    /// case 的显式 rawValue（字符串字面量）
+    private static func rawValue(of element: EnumCaseElementSyntax) -> String? {
+        guard let literal = element.rawValue?.value.as(StringLiteralExprSyntax.self) else { return nil }
+        return literal.segments.compactMap { segment -> String? in
+            if case .stringSegment(let s) = segment { return s.content.text }
+            return nil
+        }.joined()
+    }
+
 }
 
 // MARK: - 方法
@@ -129,7 +187,9 @@ extension PropertyClassifier {
     }
     
     /// 分类单个属性
-    static func classify(_ decl: VariableDeclSyntax) -> [ClassifiedProperty] {
+    ///
+    /// - codingKeys: 用户自己声明的 `CodingKeys`；nil = 用户没声明（宏自己生成）
+    static func classify(_ decl: VariableDeclSyntax, codingKeys: CodingKeysInfo?) -> [ClassifiedProperty] {
         guard !isStatic(decl) else { return [] }
         guard !isLazy(decl) else { return [] }
         guard !hasPropertyWrapper(decl) else { return [] }
@@ -155,9 +215,24 @@ extension PropertyClassifier {
                 initSource = nil
             }
             
-            // let 无初始值不可赋值 -> 跳过
+            // let 属性不能在 init 里赋值 -> 跳过（不参与编解码）
+            //
+            // ⚠️ 有初始值的 let 同样跳过：它已经是常量，再赋一次会报
+            //    "immutable value may only be initialized once"。
             let isLet = decl.bindingSpecifier.tokenKind == .keyword(.let)
-            if isLet && initSource == nil { continue }
+            if isLet { continue }
+            
+            // 用的 CodingKeys case 名
+            //
+            // 用户声明了 CodingKeys 时：属性名匹配 case 名、或者 case 的 rawValue
+            // 等于属性名 -> 用这个 case；都对不上 -> 用户显式排除了该属性 -> 跳过。
+            let codingKeyName: String
+            if let codingKeys {
+                guard let caseName = codingKeys.caseName(forProperty: name) else { continue }
+                codingKeyName = caseName
+            } else {
+                codingKeyName = name
+            }
             
             let role: PropertyRole
             if initSource == nil {
@@ -180,7 +255,7 @@ extension PropertyClassifier {
                 initializer: initSource,
                 formatExpr: format,
                 aliases: aliasList(decl),
-                codingKeyName: name
+                codingKeyName: codingKeyName
             ))
         }
         return out
@@ -192,9 +267,12 @@ extension PropertyClassifier {
         
         let t = typeText.trimmingCharacters(in: .whitespaces)
         switch t {
-        case "Int", "Int8", "Int16", "Int32", "Int64",
-            "UInt", "UInt8", "UInt16", "UInt32", "UInt64":
+        case "Int":
             return .int
+        case "Int8", "Int16", "Int32", "Int64",
+            "UInt", "UInt8", "UInt16", "UInt32", "UInt64":
+            // 这些类型走 Int 快路径再精确转换（越界 -> 默认值）
+            return .integer
         case "Double", "CGFloat":
             return .double
         case "Float":

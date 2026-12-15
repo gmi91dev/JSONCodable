@@ -18,7 +18,10 @@
 import Foundation
 
 /// 核心宏：为类型生成容错的 `init(from:)` / `encode(to:)` / `CodingKeys`
-@attached(extension, names: named(CodingKeys), named(init(from:)), named(encode(to:)))
+///
+/// - `names: arbitrary`：生成的成员名取决于用户的属性名（`CodingKeys` / `jcFmt*`），
+///   无法穷举，所以用 `arbitrary`（swift-syntax 官方示例也是这么写的）。
+@attached(extension, names: arbitrary)
 public macro JCCodable() = #externalMacro(module: "JSONCodableMacros", type: "JCCodableMacro")
 
 /// 给属性声明格式。**空展开**，真正的处理在 `@JCCodable` 里。

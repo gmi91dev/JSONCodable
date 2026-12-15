@@ -1,0 +1,180 @@
+import Foundation
+import Testing
+@testable import JSONCodable
+
+// ============================================================================
+// 属性语义：初始值 = 默认值，无初始值 = 必填
+// ============================================================================
+
+@JCCodable
+struct Person: Codable {
+    var name: String = ""
+    var age: Int = 0
+    var nickname: String?
+    var required: String
+}
+
+@Test func 缺失字段用初始值() throws {
+    let p = try JSONDecoder().decode(Person.self, from: Data("{\"required\":\"r\"}".utf8))
+    #expect(p.name == "")
+    #expect(p.age == 0)
+    #expect(p.nickname == nil)
+    #expect(p.required == "r")
+}
+
+@Test func null值用初始值() throws {
+    let p = try JSONDecoder().decode(Person.self, from: Data("{\"name\":null,\"age\":null,\"required\":\"r\"}".utf8))
+    #expect(p.name == "")
+    #expect(p.age == 0)
+}
+
+@Test func 必填字段也能强转() throws {
+    // 必填只管「在不在」，类型漂移照样强转（与容错语义一致）
+    let p = try JSONDecoder().decode(Person.self, from: Data("{\"required\":123}".utf8))
+    #expect(p.required == "123")
+}
+
+@Test func 类型漂移自动强转() throws {
+    let p = try JSONDecoder().decode(Person.self, from: Data("{\"name\":123,\"age\":\"18\",\"required\":\"r\"}".utf8))
+    #expect(p.name == "123")
+    #expect(p.age == 18)
+}
+
+@Test func 必填字段缺失抛_keyNotFound() {
+    let error = #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(Person.self, from: Data("{}".utf8))
+    }
+    guard let error, case .keyNotFound = error else {
+        Issue.record("期望 keyNotFound，实际 \(String(describing: error))")
+        return
+    }
+}
+
+@Test func 必填字段为_null_抛_valueNotFound() {
+    let error = #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(Person.self, from: Data("{\"required\":null}".utf8))
+    }
+    guard let error, case .valueNotFound = error else {
+        Issue.record("期望 valueNotFound，实际 \(String(describing: error))")
+        return
+    }
+}
+
+@Test func 必填字段类型不符抛_typeMismatch() {
+    // 对象 -> String 转不了 -> typeMismatch
+    let error = #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(Person.self, from: Data("{\"required\":{\"a\":1}}".utf8))
+    }
+    guard let error, case .typeMismatch = error else {
+        Issue.record("期望 typeMismatch，实际 \(String(describing: error))")
+        return
+    }
+}
+
+// ============================================================================
+// 字段排除 / 别名 / 解码后回调
+// ============================================================================
+
+@JCCodable
+struct WithIgnored: Codable {
+    var name: String = ""
+
+    @JCIgnored
+    var cache: [String: Any] = [:]
+}
+
+@JCCodable
+struct WithAlias: Codable {
+    @JCAlias("user_id", "userId")
+    var id: String = ""
+}
+
+@JCCodable
+struct Derived: Codable {
+    var first: String = ""
+    var last: String = ""
+    var fullName: String = ""
+
+    mutating func didFinishMapping() {
+        fullName = "\(first) \(last)"
+    }
+}
+
+@Test func 被忽略的属性不参与编解码() throws {
+    let m = try JSONDecoder().decode(WithIgnored.self, from: Data("{\"name\":\"x\",\"cache\":{\"k\":1}}".utf8))
+    #expect(m.name == "x")
+    #expect(m.cache.isEmpty)
+    #expect(m.toJSONString() == "{\"name\":\"x\"}")
+}
+
+@Test func 别名按顺序命中() throws {
+    let a = try JSONDecoder().decode(WithAlias.self, from: Data("{\"user_id\":\"A\"}".utf8))
+    #expect(a.id == "A")
+    let b = try JSONDecoder().decode(WithAlias.self, from: Data("{\"userId\":\"B\"}".utf8))
+    #expect(b.id == "B")
+    let c = try JSONDecoder().decode(WithAlias.self, from: Data("{}".utf8))
+    #expect(c.id == "")
+}
+
+@Test func 别名只在解码生效_编码写标准名() throws {
+    let a = WithAlias(id: "A")
+    #expect(a.toJSONString() == "{\"id\":\"A\"}")
+}
+
+@Test func 解码后回调在兜底之后执行() throws {
+    let d = try JSONDecoder().decode(Derived.self, from: Data("{\"first\":\"Tom\"}".utf8))
+    #expect(d.fullName == "Tom ")
+}
+
+// ============================================================================
+// 数字类型
+// ============================================================================
+
+@JCCodable
+struct IntegerTypes: Codable {
+    var i8: Int8 = 0
+    var i16: Int16 = 0
+    var i32: Int32 = 0
+    var i64: Int64 = 0
+    var u: UInt = 0
+    var u8: UInt8 = 0
+    var u16: UInt16 = 0
+    var u32: UInt32 = 0
+    var u64: UInt64 = 0
+}
+
+@Test func 各种整型都能解码() throws {
+    let m = try JSONDecoder().decode(IntegerTypes.self, from: Data("""
+    {"i8":1,"i16":2,"i32":3,"i64":4,"u":5,"u8":6,"u16":7,"u32":8,"u64":9}
+    """.utf8))
+    #expect(m.i8 == 1)
+    #expect(m.i16 == 2)
+    #expect(m.i32 == 3)
+    #expect(m.i64 == 4)
+    #expect(m.u == 5)
+    #expect(m.u8 == 6)
+    #expect(m.u16 == 7)
+    #expect(m.u32 == 8)
+    #expect(m.u64 == 9)
+}
+
+@Test func 整型越界按类型不符处理_用默认值() throws {
+    let m = try JSONDecoder().decode(IntegerTypes.self, from: Data("{\"i8\":300}".utf8))
+    #expect(m.i8 == 0)
+}
+
+// ============================================================================
+// public 模型（跨模块使用场景）
+// ============================================================================
+
+@JCCodable
+public struct PublicModel: Codable {
+    public var name: String = ""
+    public var age: Int = 0
+}
+
+@Test func public模型能正常编解码() throws {
+    let m = try JSONDecoder().decode(PublicModel.self, from: Data("{\"name\":\"x\",\"age\":\"7\"}".utf8))
+    #expect(m.name == "x")
+    #expect(m.age == 7)
+}

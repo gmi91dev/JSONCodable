@@ -267,6 +267,11 @@ extension JCValue {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix("{") || t.hasPrefix("[") else { return self }
         guard let data = t.data(using: .utf8) else { return self }
-        return (try? JSONDecoder().decode(JCValue.self, from: data)) ?? self
+        return (try? JCValue.unwrapDecoder.decode(JCValue.self, from: data)) ?? self
     }
+
+    /// 二次解析用的 decoder（复用，别每次 new 一个）
+    ///
+    /// `JSONDecoder` 是 `Sendable` 且线程安全（配置完就不再改），全局共用一个。
+    private static let unwrapDecoder = JSONDecoder()
 }
