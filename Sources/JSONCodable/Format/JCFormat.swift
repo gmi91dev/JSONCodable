@@ -19,7 +19,7 @@ import Foundation
 
 public struct JCFormat: Sendable {
     
-    public enum Kind: Sendable {
+    public enum FormatType: Sendable {
         // 日期
         case iso8601
         case iso8601WithMillis
@@ -36,10 +36,10 @@ public struct JCFormat: Sendable {
         case custom(any JCValueTransformer)
     }
     
-    public let kind: Kind
+    public let type: FormatType
     
-    private init(_ kind: Kind) {
-        self.kind = kind
+    private init(_ type: FormatType) {
+        self.type = type
     }
     
 }
@@ -101,7 +101,7 @@ extension JCFormat {
 extension JCFormat: JCValueTransformer {
     
     public func transformFromJSON(_ value: JCAny) -> Any? {
-        switch kind {
+        switch type {
         case .iso8601:
             guard let s = value.stringValue else { return nil }
             return JCFastDate.parseWithFallback(s, layout: .iso8601)
@@ -145,7 +145,7 @@ extension JCFormat: JCValueTransformer {
     }
     
     public func transformToJSON(_ value: Any) -> JCAny? {
-        switch kind {
+        switch type {
         case .iso8601:
             guard let d = value as? Date else { return nil }
             return JCAny(JCFastDate.format(d, layout: .iso8601))

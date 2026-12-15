@@ -35,7 +35,7 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 | **字段排除** | `@JCIgnored`，被排除的属性不需要是 `Codable` |
 | **解码回调** | `didFinishMapping()` |
 | **任意 JSON** | `JCAny` —— 精确区分 int / double / bool，避开 `NSNumber` 污染 |
-| **诊断** | `JCDiagnostics` 逐字段报告缺失、强转、兜底（默认关闭，零开销） |
+| **解码报告** | 一次解码后拿到「每个字段拿到了什么值、怎么处理的」，排版好的文本直接打印 |
 | **双向转换** | 解码与编码对称，格式化与转换器两个方向都生效 |
 | **嵌套路径提取** | `User.decode(atPath: "data.user", from: data)` |
 | **性能** | 干净数据与原生 `Codable` 基本持平 |
@@ -174,19 +174,19 @@ data.stringValue / data.intValue / data.boolValue / data.arrayValue / data.objec
 let user = User.decode(atPath: "data.user", from: data)
 ```
 
-### 诊断
+### 解码报告
 
 ```swift
-JCDiagnostics.isEnabled = true
-JCDiagnostics.reporter = { print($0.summary) }
+let report = ReportCollector(level: .info)
+let person = try JSONDecoder().decode(Person.self, from: data, collector: report)
+print(report.summary)
 ```
 
 ```
-────── [JSONCodable] Person ──────
-  name                 Expected String, got Int(123) → coerced
-  age                  Key not found → using default value
-──────────────────────────────────
-2 issue(s)
+[JSONCodable] Person — 3 个字段，2 处降级
+  ✅ name    = "Tom"       ← 原样取到
+  🔧 age     = 18          ← 从 String 强转
+  ⚠️ email   = ""          ← key 缺失，用默认值兜底
 ```
 
 ---

@@ -7,11 +7,16 @@
 // ============================================================================
 // 这里是宏生成的代码调用的解码入口
 //
-// 全部返回 Optional：解不出来就返回 nil，由宏生成的 `?? 属性初始值` 兜底。
-// 只有「无初始值 = 必填」的字段才走会抛错的 `jcDecodeRequired*`。
+// 每个入口的流程：
+//   1. 先按目标类型直接解（快路径）
+//   2. 解不到 -> 探测原始值，能强转就强转
+//   3. 仍然不行 -> 试别名（`@JCAlias`）
+//   4. 都没有 -> 用默认值兜底
 //
-// 诊断：每个入口在「没直接解成功」时都会记录原因（missingKey / nullValue /
-// coerced / typeMismatch / invalidEnum），关闭诊断时只是一次 Bool 读。
+// 记录：每次取值都会把「拿到什么值、怎么处理的」记进报告收集器
+//      （收集器是**单次解码**的，通过作用域上下文传递，详见 Report.swift）。
+//
+// ⚠️ 默认值是 `@autoclosure`：只有真的用得上才会构造。
 // ============================================================================
 
 import Foundation
@@ -23,240 +28,251 @@ enum JCProbe {
     case value(JCValue)
 }
 
-// MARK: - 解码
-extension KeyedDecodingContainer {
-
-    /// 记录一条诊断（会带上当前模型名）
-    ///
-    /// ⚠️ `expected` / `detail` 都是**惰性**的：诊断关闭时不会构造字符串
-    ///    （`detail` 里往往有插值和 `debugText`，不是免费的）。
-    @inline(__always)
-    func jcRecord(_ kind: JCDiagnostics.Diagnostic.Kind,
-                  key: Key,
-                  expected: @autoclosure () -> String,
-                  actual: String? = nil,
-                  detail: @autoclosure () -> String) {
-        guard JCDiagnostics.isEnabled else { return }
-        JCDiagnostics.record(kind,
-                             model: JCDiagnostics.currentModel(),
-                             property: key.stringValue,
-                             expected: expected(),
-                             actual: actual,
-                             detail: detail())
-    }
-
-    /// 探测原始值
-    @inline(__always)
-    fileprivate func jcProbe(_ key: Key) -> JCProbe {
-        if let raw = try? decodeIfPresent(JCAny.self, forKey: key) {
-            return .value(raw.storage)
-        }
-        return contains(key) ? .null : .missing
-    }
-}
-
 // MARK: - 类型特化（热路径）
 extension KeyedDecodingContainer {
 
-    public func jcDecodeInt(forKey key: Key) -> Int? {
-        if let v = try? decodeIfPresent(Int.self, forKey: key) { return v }
-        switch jcProbe(key) {
-        case .missing:
-            jcRecord(.missingKey, key: key, expected: "Int", detail: "Key not found → using default value")
-            return nil
-        case .null:
-            jcRecord(.nullValue, key: key, expected: "Int", detail: "Value is null → using default value")
-            return nil
-        case .value(let raw):
-            if let v = JCCoerce.toInt(raw) {
-                jcRecord(.coerced, key: key, expected: "Int", actual: raw.typeName,
-                         detail: "Expected Int, got \(raw.typeName)(\(raw.debugText)) → coerced")
-                return v
-            }
-            jcRecord(.typeMismatch, key: key, expected: "Int", actual: raw.typeName,
-                     detail: "Expected Int, got \(raw.typeName)(\(raw.debugText)) → using default value")
-            return nil
+    public func jcDecodeInt(forKey key: Key, default def: @autoclosure () -> Int, alias: (() -> Int?)? = nil) -> Int {
+        if let v = try? decodeIfPresent(Int.self, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toInt(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(probe))
+        return v
     }
 
-    public func jcDecodeDouble(forKey key: Key) -> Double? {
-        if let v = try? decodeIfPresent(Double.self, forKey: key), v.isFinite { return v }
-        switch jcProbe(key) {
-        case .missing:
-            jcRecord(.missingKey, key: key, expected: "Double", detail: "Key not found → using default value")
-            return nil
-        case .null:
-            jcRecord(.nullValue, key: key, expected: "Double", detail: "Value is null → using default value")
-            return nil
-        case .value(let raw):
-            if let v = JCCoerce.toDouble(raw) {
-                jcRecord(.coerced, key: key, expected: "Double", actual: raw.typeName,
-                         detail: "Expected Double, got \(raw.typeName)(\(raw.debugText)) → coerced")
-                return v
-            }
-            jcRecord(.typeMismatch, key: key, expected: "Double", actual: raw.typeName,
-                     detail: "Expected Double, got \(raw.typeName)(\(raw.debugText)) → using default value")
-            return nil
+    public func jcDecodeDouble(forKey key: Key, default def: @autoclosure () -> Double, alias: (() -> Double?)? = nil) -> Double {
+        if let v = try? decodeIfPresent(Double.self, forKey: key), v.isFinite {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toDouble(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(probe))
+        return v
     }
 
-    public func jcDecodeFloat(forKey key: Key) -> Float? {
-        jcDecodeDouble(forKey: key).map(Float.init)
+    public func jcDecodeFloat(forKey key: Key, default def: @autoclosure () -> Float, alias: (() -> Float?)? = nil) -> Float {
+        if let v = try? decodeIfPresent(Float.self, forKey: key), v.isFinite {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toDouble(raw).map(Float.init) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(probe))
+        return v
+    }
+
+    public func jcDecodeBool(forKey key: Key, default def: @autoclosure () -> Bool, alias: (() -> Bool?)? = nil) -> Bool {
+        if let v = try? decodeIfPresent(Bool.self, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toBool(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(probe))
+        return v
+    }
+
+    public func jcDecodeString(forKey key: Key, default def: @autoclosure () -> String, alias: (() -> String?)? = nil) -> String {
+        if let v = try? decodeIfPresent(String.self, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toString(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(probe))
+        return v
     }
 
     /// 其它整型（Int8 / Int16 / Int32 / Int64 / UInt …）
     ///
-    /// 走 `Int` 快路径再精确转换：**越界视为类型不符**（交给默认值兜底），不截断。
-    public func jcDecodeInteger<T: BinaryInteger>(forKey key: Key) -> T? {
-        guard let v = jcDecodeInt(forKey: key) else { return nil }
-        if let t = T(exactly: v) { return t }
-        jcRecord(.typeMismatch, key: key, expected: "\(T.self)", actual: "Int",
-                 detail: "Expected \(T.self), got \(v) (out of range) → using default value")
-        return nil
-    }
-
-    public func jcDecodeBool(forKey key: Key) -> Bool? {
-        if let v = try? decodeIfPresent(Bool.self, forKey: key) { return v }
-        switch jcProbe(key) {
-        case .missing:
-            jcRecord(.missingKey, key: key, expected: "Bool", detail: "Key not found → using default value")
-            return nil
-        case .null:
-            jcRecord(.nullValue, key: key, expected: "Bool", detail: "Value is null → using default value")
-            return nil
-        case .value(let raw):
-            if let v = JCCoerce.toBool(raw) {
-                jcRecord(.coerced, key: key, expected: "Bool", actual: raw.typeName,
-                         detail: "Expected Bool, got \(raw.typeName)(\(raw.debugText)) → coerced")
-                return v
-            }
-            jcRecord(.typeMismatch, key: key, expected: "Bool", actual: raw.typeName,
-                     detail: "Expected Bool, got \(raw.typeName)(\(raw.debugText)) → using default value")
-            return nil
+    /// 走 `Int` 快路径再精确转换：**越界视为类型不符**（用默认值兜底），不截断。
+    public func jcDecodeInteger<T: BinaryInteger>(forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil) -> T {
+        if let v = try? decodeIfPresent(Int.self, forKey: key), let t = T(exactly: v) {
+            ReportScope.record(propertyName: key.stringValue, value: t, type: .origin)
+            return t
         }
-    }
-
-    public func jcDecodeString(forKey key: Key) -> String? {
-        if let v = try? decodeIfPresent(String.self, forKey: key) { return v }
-        switch jcProbe(key) {
-        case .missing:
-            jcRecord(.missingKey, key: key, expected: "String", detail: "Key not found → using default value")
-            return nil
-        case .null:
-            jcRecord(.nullValue, key: key, expected: "String", detail: "Value is null → using default value")
-            return nil
-        case .value(let raw):
-            if let v = JCCoerce.toString(raw) {
-                jcRecord(.coerced, key: key, expected: "String", actual: raw.typeName,
-                         detail: "Expected String, got \(raw.typeName)(\(raw.debugText)) → coerced")
-                return v
-            }
-            jcRecord(.typeMismatch, key: key, expected: "String", actual: raw.typeName,
-                     detail: "Expected String, got \(raw.typeName)(\(raw.debugText)) → using default value")
-            return nil
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let i = JCCoerce.toInt(raw), let t = T(exactly: i) {
+            ReportScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: raw.typeName))
+            return t
         }
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(probe))
+        return v
     }
 }
 
 // MARK: - 解析JCAny
 extension KeyedDecodingContainer {
 
-    public func jcDecodeAny(forKey key: Key) -> JCAny? {
-        if let v = try? decodeIfPresent(JCAny.self, forKey: key) { return v }
-        if !contains(key) {
-            jcRecord(.missingKey, key: key, expected: "JCAny", detail: "Key not found → using default value")
-        } else {
-            jcRecord(.nullValue, key: key, expected: "JCAny", detail: "Value is null → using default value")
+    public func jcDecodeAny(forKey key: Key, default def: @autoclosure () -> JCAny, alias: (() -> JCAny?)? = nil) -> JCAny {
+        if let v = try? decodeIfPresent(JCAny.self, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
-        return nil
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+        return v
     }
 
-    public func jcDecodeAnyObject(forKey key: Key) -> [String: JCAny]? {
+    public func jcDecodeAnyObject(forKey key: Key, default def: @autoclosure () -> [String: JCAny], alias: (() -> [String: JCAny]?)? = nil) -> [String: JCAny] {
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
-            jcRecord(.missingKey, key: key, expected: "[String: JCAny]", detail: "Key not found → using default value")
-            return nil
+            if let alias, let v = alias() {
+                ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                return v
+            }
+            let v = def()
+            ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+            return v
         }
         let unwrapped = raw.storage.unwrapped
-        if !unwrapped.isObjectLike {
-            jcRecord(.coerced, key: key, expected: "[String: JCAny]", actual: unwrapped.typeName,
-                     detail: "Expected Object, got \(unwrapped.typeName) → took first object")
-        }
         let o = unwrapped.asObject
-        return o.isEmpty ? nil : o.mapValues(JCAny.init)
+        let result = o.isEmpty ? def() : o.mapValues(JCAny.init)
+        ReportScope.record(propertyName: key.stringValue, value: result,
+                          type: unwrapped.isObjectLike ? .origin : .coerced(from: unwrapped.typeName))
+        return result
     }
 
-    public func jcDecodeAnyArray(forKey key: Key) -> [JCAny]? {
+    public func jcDecodeAnyArray(forKey key: Key, default def: @autoclosure () -> [JCAny], alias: (() -> [JCAny]?)? = nil) -> [JCAny] {
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
-            jcRecord(.missingKey, key: key, expected: "[JCAny]", detail: "Key not found → using default value")
-            return nil
+            if let alias, let v = alias() {
+                ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                return v
+            }
+            let v = def()
+            ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+            return v
         }
         let unwrapped = raw.storage.unwrapped
-        if !unwrapped.isArrayLike {
-            jcRecord(.coerced, key: key, expected: "[JCAny]", actual: unwrapped.typeName,
-                     detail: "Expected Array, got \(unwrapped.typeName) → wrapped as single-element array")
-        }
         let a = unwrapped.asArray
-        return a.isEmpty ? nil : a.map(JCAny.init)
+        let result = a.isEmpty ? def() : a.map(JCAny.init)
+        ReportScope.record(propertyName: key.stringValue, value: result,
+                          type: unwrapped.isArrayLike ? .origin : .coerced(from: unwrapped.typeName))
+        return result
     }
 }
 
 // MARK: - 带 @JCFormat
 extension KeyedDecodingContainer {
 
-    public func jcDecodeFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, _ format: JCFormat) -> T? {
+    public func jcDecodeFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, format: JCFormat, alias: (() -> T?)? = nil) -> T {
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
-            if !contains(key) {
-                jcRecord(.missingKey, key: key, expected: "\(type)", detail: "Key not found → using default value")
-            } else {
-                jcRecord(.nullValue, key: key, expected: "\(type)", detail: "Value is null → using default value")
+            if let alias, let v = alias() {
+                ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                return v
             }
-            return nil
+            let v = def()
+            ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+            return v
         }
-        
-        if let v = format.transformFromJSON(raw) as? T { return v }
+
+        if let v = format.transformFromJSON(raw) as? T {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
         // 格式处理不了 -> 退回标准解码
-        if let v = try? decodeIfPresent(type, forKey: key) { return v }
-        
-        jcRecord(.typeMismatch, key: key, expected: "\(type)", actual: raw.storage.typeName,
-                 detail: "Format could not handle \(raw.storage.typeName)(\(raw.storage.debugText)) → using default value")
-        return nil
+        if let v = try? decodeIfPresent(type, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.storage.typeName))
+            return v
+        }
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: .fallback(.typeMismatch))
+        return v
     }
 }
 
 // MARK: - 统一入口：泛型
 extension KeyedDecodingContainer {
 
-    public func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
-        if let v = try? decodeIfPresent(type, forKey: key) { return v }
-        guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
-            if !contains(key) {
-                jcRecord(.missingKey, key: key, expected: "\(type)", detail: "Key not found → using default value")
-            } else {
-                jcRecord(.nullValue, key: key, expected: "\(type)", detail: "Value is null → using default value")
-            }
-            return nil
+    public func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil) -> T {
+        if let v = try? decodeIfPresent(type, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
-        jcRecord(.typeMismatch, key: key, expected: "\(type)", actual: raw.storage.typeName,
-                 detail: "Expected \(type), got \(raw.storage.typeName)(\(raw)) → using default value")
-        return nil
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+        return v
     }
 }
 
 // MARK: - 统一入口：RawRepresentable 特化（枚举）
 extension KeyedDecodingContainer {
 
-    public func jcDecodeValue<T>(_ type: T.Type, forKey key: Key) -> T?
+    public func jcDecodeValue<T>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil) -> T
         where T: RawRepresentable & Decodable, T.RawValue: Codable {
 
-        if let v = try? decodeIfPresent(type, forKey: key) { return v }
+        if let v = try? decodeIfPresent(type, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
 
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
-            if !contains(key) {
-                jcRecord(.missingKey, key: key, expected: "\(type)", detail: "Key not found → using default value")
-            } else {
-                jcRecord(.nullValue, key: key, expected: "\(type)", detail: "Value is null → using default value")
+            if let alias, let v = alias() {
+                ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                return v
             }
-            return nil
+            let v = def()
+            ReportScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+            return v
         }
 
         let rawType = raw.storage.typeName
@@ -265,39 +281,46 @@ extension KeyedDecodingContainer {
         if T.RawValue.self == String.self,
            let s = JCCoerce.toString(raw.storage),
            let rv = s as? T.RawValue {
-            if let v = T(rawValue: rv) { return v }
-            jcRecord(.invalidEnum, key: key, expected: "\(type)", actual: rawType,
-                     detail: "No case for \"\(s)\" → using default value")
-            return nil
+            if let v = T(rawValue: rv) {
+                ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                return v
+            }
+            let v = def()
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .fallback(.invalidEnum))
+            return v
         }
 
         // 原始值是 Int
         if T.RawValue.self == Int.self,
            let i = JCCoerce.toInt(raw.storage),
            let rv = i as? T.RawValue {
-            if let v = T(rawValue: rv) { return v }
-            jcRecord(.invalidEnum, key: key, expected: "\(type)", actual: rawType,
-                     detail: "No case for \(i) → using default value")
-            return nil
+            if let v = T(rawValue: rv) {
+                ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                return v
+            }
+            let v = def()
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .fallback(.invalidEnum))
+            return v
         }
 
-        jcRecord(.typeMismatch, key: key, expected: "\(type)", actual: rawType,
-                 detail: "Expected \(type) raw value, got \(rawType)(\(raw.storage.debugText)) → using default value")
-        return nil
+        if let alias, let v = alias() {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        ReportScope.record(propertyName: key.stringValue, value: v, type: .fallback(.typeMismatch))
+        return v
     }
 }
 
 // MARK: - 必填字段
 extension KeyedDecodingContainer {
 
-    /// 必填字段解不到时的错误：**按原因区分**，不要一律报 keyNotFound
+    /// 必填字段解不到时的错误：**按原因区分**
     ///
-    /// - key 不存在  -> `keyNotFound`
-    /// - 值为 null  -> `valueNotFound`
+    /// - key 不存在 -> `keyNotFound`
+    /// - 值为 null -> `valueNotFound`
     /// - 值在但类型不对 -> `typeMismatch`
-    ///
-    /// ⚠️ 一律抛 keyNotFound 会把排查方向带偏：后端把字段类型改掉时，
-    /// 用户看到的是"key 不存在"，会去查后端是不是没发这个字段。
     fileprivate func jcRequiredError(forKey key: Key, expected: Any.Type) -> DecodingError {
         if !contains(key) {
             return .keyNotFound(key, .init(codingPath: codingPath,
@@ -311,54 +334,117 @@ extension KeyedDecodingContainer {
             debugDescription: "Required field \"\(key.stringValue)\" is not \(expected)"))
     }
 
-    public func jcDecodeRequired<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
-        guard let v = jcDecodeValue(type, forKey: key) else {
-            throw jcRequiredError(forKey: key, expected: type)
-        }
-        return v
-    }
-
     public func jcDecodeRequiredInt(forKey key: Key) throws -> Int {
-        guard let v = jcDecodeInt(forKey: key) else {
-            throw jcRequiredError(forKey: key, expected: Int.self)
+        if let v = try? decodeIfPresent(Int.self, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
-        return v
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toInt(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: Int.self)
     }
 
     public func jcDecodeRequiredString(forKey key: Key) throws -> String {
-        guard let v = jcDecodeString(forKey: key) else {
-            throw jcRequiredError(forKey: key, expected: String.self)
+        if let v = try? decodeIfPresent(String.self, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
-        return v
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toString(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: String.self)
     }
 
     public func jcDecodeRequiredDouble(forKey key: Key) throws -> Double {
-        guard let v = jcDecodeDouble(forKey: key) else {
-            throw jcRequiredError(forKey: key, expected: Double.self)
+        if let v = try? decodeIfPresent(Double.self, forKey: key), v.isFinite {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
-        return v
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toDouble(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: Double.self)
     }
 
     public func jcDecodeRequiredBool(forKey key: Key) throws -> Bool {
-        guard let v = jcDecodeBool(forKey: key) else {
-            throw jcRequiredError(forKey: key, expected: Bool.self)
+        if let v = try? decodeIfPresent(Bool.self, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
-        return v
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let v = JCCoerce.toBool(raw) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: Bool.self)
+    }
+
+    /// 泛型必填版本（嵌套模型 / 集合等）
+    public func jcDecodeRequired<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
+        if let v = try? decodeIfPresent(type, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: type)
     }
 
     /// 其它整型的必填版本
     public func jcDecodeRequiredInteger<T: BinaryInteger>(forKey key: Key) throws -> T {
-        guard let v: T = jcDecodeInteger(forKey: key) else {
-            throw jcRequiredError(forKey: key, expected: T.self)
+        if let v = try? decodeIfPresent(Int.self, forKey: key), let t = T(exactly: v) {
+            ReportScope.record(propertyName: key.stringValue, value: t, type: .origin)
+            return t
         }
-        return v
+        let probe = jcProbe(key)
+        if case .value(let raw) = probe, let i = JCCoerce.toInt(raw), let t = T(exactly: i) {
+            ReportScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: raw.typeName))
+            return t
+        }
+        throw jcRequiredError(forKey: key, expected: T.self)
     }
 
-    /// 带 `@JCFormat` 的必填版本：解不到就抛，不留 nil
-    public func jcDecodeRequiredFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, _ format: JCFormat) throws -> T {
-        guard let v = jcDecodeFormatted(type, forKey: key, format) else {
+    /// 带 `@JCFormat` 的必填版本：解不到就抛，不留默认值
+    public func jcDecodeRequiredFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, format: JCFormat) throws -> T {
+        guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
             throw jcRequiredError(forKey: key, expected: type)
         }
-        return v
+        if let v = format.transformFromJSON(raw) as? T {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        if let v = try? decodeIfPresent(type, forKey: key) {
+            ReportScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.storage.typeName))
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: type)
+    }
+}
+
+// MARK: - 内部工具
+extension KeyedDecodingContainer {
+
+    /// 探测原始值（区分「没有这个 key」和「值是 null」）
+    @inline(__always)
+    fileprivate func jcProbe(_ key: Key) -> JCProbe {
+        if let raw = try? decodeIfPresent(JCAny.self, forKey: key) {
+            return .value(raw.storage)
+        }
+        return contains(key) ? .null : .missing
+    }
+
+    /// 探测结果 -> 兜底原因
+    @inline(__always)
+    fileprivate func jcFallbackType(_ probe: JCProbe) -> FieldReport.HandlingType {
+        switch probe {
+        case .missing: return .fallback(.missingKey)
+        case .null: return .fallback(.nullValue)
+        case .value: return .fallback(.typeMismatch)
+        }
     }
 }

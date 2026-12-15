@@ -104,7 +104,7 @@ struct Derived: Codable {
     let m = try JSONDecoder().decode(WithIgnored.self, from: Data("{\"name\":\"x\",\"cache\":{\"k\":1}}".utf8))
     #expect(m.name == "x")
     #expect(m.cache.isEmpty)
-    #expect(m.toJSONString() == "{\"name\":\"x\"}")
+    #expect(try m.toJSONString() == "{\"name\":\"x\"}")
 }
 
 @Test func 别名按顺序命中() throws {
@@ -118,7 +118,7 @@ struct Derived: Codable {
 
 @Test func 别名只在解码生效_编码写标准名() throws {
     let a = WithAlias(id: "A")
-    #expect(a.toJSONString() == "{\"id\":\"A\"}")
+    #expect(try a.toJSONString() == "{\"id\":\"A\"}")
 }
 
 @Test func 解码后回调在兜底之后执行() throws {

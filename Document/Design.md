@@ -14,7 +14,7 @@
 | 三 | [技术选型与实测依据](#三技术选型与实测依据) | 为什么选宏 |
 | 四 | [目标 API 设计](#四目标-api-设计) | 用户看到什么 |
 | 五 | [宏展开规则](#五宏展开规则详细) | 生成什么代码 |
-| 6 | [能力一：诊断系统](#六能力一诊断系统) | 逐字段问题报告 |
+| 6 | [能力一：解码报告](#六能力一解码报告) | 一次解码的字段级观测 |
 | 6.5 | [能力四：`Any` 支持](#六五any-类型支持能力四) | `JCAny` + 7 条容错规则 |
 | 6.6 | [编码侧与双向转换](#六六编码侧与双向转换) | JSON ↔ 对象 |
 | 7 | [能力二：Key 映射](#七能力二key-映射) | `CodingKeys` / 全局策略 / 别名 |
@@ -100,7 +100,7 @@ Swift 的 `Codable` 合成是严格的 —— 任何一项不符合预期，整�
 
 | 禁止 | 原因 | 替代 |
 |---|---|---|
-| `print(...)` / `DebugPrint(...)` | 库不该往 stdout 写东西；用户无法关闭、会污染日志 | 返回 `nil` / `throw`，或用 `JCDiagnostics` |
+| `print(...)` / `DebugPrint(...)` | 库不该往 stdout 写东西；用户无法关闭、会污染日志 | 返回 `nil` / `throw`，或交给用户自己打印 |
 | `#if DEBUG` 包裹的调试分支 | 库不知道宿主的构建配置；会随宿主 DEBUG 打开 | 诊断系统（默认关闭） |
 | 测试用的公开 API | 为了测试而加的 `public` 是 API 污染 | 用 `@testable` 或 internal |
 | 示例 / Demo 代码 | 不属于库 | 放 `Tests/` 或 `Documentation/` |
@@ -190,7 +190,7 @@ struct Person: Decodable {
 let person = try JSONDecoder().decode(Person.self, from: data)
 
 // 编码侧
-let json = person.toJSONString()
+let json = try person.toJSONString()
 let dict = person.toDictionary()
 
 // 类型未知的字段用 JCAny
@@ -218,7 +218,7 @@ struct Response: Decodable {
 | 无初始值的属性类型转不了 | **抛错** `typeMismatch` |
 | `JCAny` 属性收到任意结构 | 原样接收（不丢模型） |
 | `JCAny` 属性的结构不符 | 按容错规则降级（见 §6.5.7） |
-| 编码时值无法被 JSON 表达（如 `Double.nan`） | `toJSONString()` 返回 `nil`，诊断系统记录原因 |
+| 编码时值无法被 JSON 表达（如 `Double.nan`） | `toJSONString()` **抛错**，原因交给调用方 |
 
 ### 4.2.1 必填字段的错误语义
 
@@ -255,33 +255,86 @@ public macro JCIgnored() = #externalMacro(module: "JSONCodableMacros", type: "JC
 public macro JCAlias(_ aliases: String...) = #externalMacro(module: "JSONCodableMacros", type: "JCAliasMacro")
 
 // ===== 解码入口（宏生成的代码调用，用户不直接写）=====
+// 每个入口都**返回最终值**（解不到就用默认值兜底），并把处理方式记进报告。
 extension KeyedDecodingContainer {
     // 类型特化（热路径）
-    func jcDecodeInt(forKey key: Key) -> Int?
-    func jcDecodeString(forKey key: Key) -> String?
-    func jcDecodeDouble(forKey key: Key) -> Double?
-    func jcDecodeFloat(forKey key: Key) -> Float?
-    func jcDecodeBool(forKey key: Key) -> Bool?
+    func jcDecodeInt(forKey key: Key, default def: @autoclosure () -> Int,
+                     alias: (() -> Int?)? = nil) -> Int
+    func jcDecodeString(forKey key: Key, default def: @autoclosure () -> String,
+                         alias: (() -> String?)? = nil) -> String
+    func jcDecodeDouble(forKey key: Key, default def: @autoclosure () -> Double,
+                         alias: (() -> Double?)? = nil) -> Double
+    func jcDecodeFloat(forKey key: Key, default def: @autoclosure () -> Float,
+                       alias: (() -> Float?)? = nil) -> Float
+    func jcDecodeBool(forKey key: Key, default def: @autoclosure () -> Bool,
+                       alias: (() -> Bool?)? = nil) -> Bool
+    // 其它整型（Int8 / Int16 / Int32 / Int64 / UInt …）
+    func jcDecodeInteger<T: BinaryInteger>(forKey key: Key, default def: @autoclosure () -> T,
+                                           alias: (() -> T?)? = nil) -> T
 
     // 带格式（@JCFormat 装饰的字段）
-    func jcDecodeFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, _ format: JCFormat) -> T?
+    func jcDecodeFormatted<T: Decodable>(_ type: T.Type, forKey key: Key,
+                                         default def: @autoclosure () -> T, format: JCFormat,
+                                         alias: (() -> T?)? = nil) -> T
 
     // 统一入口：泛型 + RawRepresentable 特化（靠重载解析）
-    func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key) -> T?
-    func jcDecodeValue<T>(_ type: T.Type, forKey key: Key) -> T?
+    func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key,
+                                      default def: @autoclosure () -> T,
+                                      alias: (() -> T?)? = nil) -> T
+    func jcDecodeValue<T>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T,
+                          alias: (() -> T?)? = nil) -> T
         where T: RawRepresentable & Decodable, T.RawValue: Codable
 
     // 任意 JSON 值
-    func jcDecodeAny(forKey key: Key) -> JCAny?
-    func jcDecodeAnyObject(forKey key: Key) -> [String: JCAny]?
-    func jcDecodeAnyArray(forKey key: Key) -> [JCAny]?
+    func jcDecodeAny(forKey key: Key, default def: @autoclosure () -> JCAny,
+                     alias: (() -> JCAny?)? = nil) -> JCAny
+    func jcDecodeAnyObject(forKey key: Key, default def: @autoclosure () -> [String: JCAny],
+                           alias: (() -> [String: JCAny]?)? = nil) -> [String: JCAny]
+    func jcDecodeAnyArray(forKey key: Key, default def: @autoclosure () -> [JCAny],
+                          alias: (() -> [JCAny]?)? = nil) -> [JCAny]
+
+    // 必填版本（解不到抛错）
+    func jcDecodeRequired<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T
+    func jcDecodeRequiredString(forKey key: Key) throws -> String
+    func jcDecodeRequiredInt(forKey key: Key) throws -> Int
+    func jcDecodeRequiredDouble(forKey key: Key) throws -> Double
+    func jcDecodeRequiredBool(forKey key: Key) throws -> Bool
+    func jcDecodeRequiredInteger<T: BinaryInteger>(forKey key: Key) throws -> T
+    func jcDecodeRequiredFormatted<T: Decodable>(_ type: T.Type, forKey key: Key,
+                                                 format: JCFormat) throws -> T
 }
 
-// ===== 编码侧（挂在 Encodable 上）=====
+// ===== 解码报告（按次，不传收集器就没有）=====
+public enum ReportLevel: Int, Sendable {
+    case info = 1     // 记录全部字段
+    case debug = 2    // 只记录有问题的字段
+}
+
+public struct FieldReport: CustomStringConvertible {
+    public let propertyName: String
+    public let value: Any?
+    public let type: HandlingType
+    public let modelName: String
+    public let codingPath: [String]
+    public let file: String?
+    public let line: Int?
+    public var isProblem: Bool { type != .origin }
+}
+
+public final class ReportCollector {
+    public init(level: ReportLevel = .info)
+    public let level: ReportLevel
+    public private(set) var fields: [FieldReport]
+    public var issues: [FieldReport]
+    public var summary: String
+    public var issuesSummary: String
+}
+
+// ===== 编码侧（挂在 Encodable 上，失败抛错）=====
 extension Encodable {
-    func toJSONString(options: JSONEncoder.OutputFormatting = []) -> String?
-    func toJSONData(options: JSONEncoder.OutputFormatting = []) -> Data?
-    func toDictionary() -> [String: Any]?
+    func toJSONString(options: JSONEncoder.OutputFormatting = []) throws -> String
+    func toJSONData(options: JSONEncoder.OutputFormatting = []) throws -> Data
+    func toDictionary() throws -> [String: Any]
 }
 
 // ===== 任意 JSON 值的类型安全表示 =====
@@ -419,143 +472,121 @@ extension Person {
 
 ---
 
-## 六、能力一：诊断系统
+## 六、能力一：解码报告
 
-### 6.1 目标
+### 6.1 定位
 
-解析完成后能一眼看出"哪个字段、什么问题"，而不是只看到一个 `keyNotFound`。
+诊断 = **一次解码的观测**：解码结束后，告诉调用方「每个字段拿到了什么值、是怎么拿到的」。
 
-### 6.2 数据模型
+> 库只提供**事实**，不做处置 —— 打印 / 断言 / 抛错 / 上报都由调用方决定。
+
+### 6.2 设计取舍
+
+| 决策 | 原因 |
+|---|---|
+| **按次**（per-call），不做全局开关 | 没有全局可变状态 -> 并发安全、测试互不干扰、多消费者可共存 |
+| 结果用**值**返回，不用回调 | 调用方什么时候看、怎么看、存不存，自己决定 |
+| 库**不打印** | 呈现归用户；库只给排版好的文本 |
+| **不中断**解码流程 | 诊断是观测，不是失败；必填字段的失败照旧抛 `DecodingError` |
+| 记录**每个字段的结果**，不只是问题字段 | 才能回答"每个字段的解析结果"；问题列表从中派生 |
+
+### 6.3 数据模型
 
 ```swift
-public struct JCDiagnostic {
-    public enum Kind: String, Sendable {
-        // key 不存在
-        case missingKey
-        // 值为 null
-        case nullValue
-        // 类型不符且无法强转
-        case typeMismatch
-        // 类型不符但强转成功
-        case coerced
-        // 用了默认值兜底
-        case fallback
-        // 枚举原始值非法
-        case invalidEnum
-    }
+/// 报告级别：决定记录哪些字段
+public enum ReportLevel: Int, Sendable {
+    case info = 1     // 全部字段（原样 + 各种降级）
+    case debug = 2    // 只记录有问题的字段
+}
 
-    public let kind: Kind
-    // "Person"
-    public let modelName: String
-    // "age"
+/// 一个字段的报告
+public struct FieldReport: CustomStringConvertible {
     public let propertyName: String
-    // ["info", "age"]
-    public let codingPath: [String]
-    // "Expected Int, got String(\"15\")"
-    public let detail: String
-    // "String"
-    public let actualType: String?
-    // "Int"
-    public let expectedType: String
+    public let value: Any?              // 解码后的实际取值
+    public let type: HandlingType        // 处理方式
+    public let modelName: String         // 归属模型（最内层）
+    public let codingPath: [String]      // 嵌套路径
+    public let file: String?             // 字段声明处
+    public let line: Int?
+
+    public enum HandlingType: Sendable, Equatable {
+        case origin                          // 原样取到
+        case coerced(from: String)            // 强转来的
+        case fallback(FallbackType)           // 用默认值兜底
+        public enum FallbackType: String {
+            case missingKey, nullValue, invalidEnum, typeMismatch
+        }
+    }
+    public var isProblem: Bool { type != .origin }
+}
+
+/// 一次解码的报告收集器
+public final class ReportCollector {
+    public init(level: ReportLevel = .info)
+    public let level: ReportLevel
+    public private(set) var fields: [FieldReport]
+    public var issues: [FieldReport]        // 其中"没拿到原值"的
+    public var fields: [String: FieldReport]  // 按路径索引（另一处同名属性见下）
+    public var summary: String              // 排版好的全量文本
+    public var issuesSummary: String        // 排版好的问题清单
 }
 ```
 
-### 6.3 配置与输出
+> ⚠️ `value` 是 `Any?`（模型里的值可能是任意类型），所以 `FieldReport` **不是 `Sendable`**，
+> 也不适合直接 JSON 序列化（`true` 会被 `NSNumber` 变成 `1`）。它只适合给人看。
+
+### 6.4 入口
 
 ```swift
-public enum JCDiagnostics {
-    /// 默认关闭。热路径只读一次普通 Bool（不加锁、不分配）
-    /// 约定：只在启动时设置
-    public static var isEnabled: Bool
-
-    /// 逐条回调
-    public static var handler: (@Sendable (Diagnostic) -> Void)?
-
-    /// 每次顶层模型解析完成后回调一次
-    public static var reporter: (@Sendable (Report) -> Void)?
-
-    /// 手动取走累积的诊断（不触发 reporter）
-    public static func drain() -> [Diagnostic]
+extension JSONDecoder {
+    /// collector 为 nil 时行为与没有报告功能时完全一致
+    public func decode<T: Decodable>(_ type: T.Type, from data: Data,
+                                      collector: ReportCollector? = nil) throws -> T
 }
 ```
 
-### 6.4 输出格式
+### 6.5 作用域与并发
 
-实测输出（真实跑出来的）：
-
-```
-────── [JSONCodable] DiagModel ──────
-  name                 Expected String, got Int(123) → 已强转
-  age                  Key not found → 使用默认值
-  score                Expected Double, got String("3.5") → 已强转
-  isLocal              Expected Bool, got Object({a}) → 使用默认值
-  gender               No case for "nope" → 使用默认值
-──────────────────────────────────
-5 个问题
-```
-
-干净数据不输出任何东西（`report.summary == ""`）。
-
-#### 六种诊断类型
-
-| Kind | 何时产生 | detail 示例 |
-|---|---|---|
-| `missingKey` | key 不存在 | `Key not found → 使用默认值` |
-| `nullValue` | 值是 `null` | `Value is null → 使用默认值` |
-| `coerced` | 类型不符但强转成功 | `Expected Int, got String("18") → 已强转` |
-| `typeMismatch` | 类型不符且转不了 | `Expected Bool, got Object({a}) → 使用默认值` |
-| `invalidEnum` | 枚举原始值非法 | `No case for "nope" → 使用默认值` |
-| `fallback` | 兜底（保留给数组元素级等场景） | — |
-
-#### 为什么能区分 `missingKey` 和 `nullValue`
-
-`decodeIfPresent` 对「key 不存在」和「值是 null」都返回 nil。
-用 `contains(key)` 区分：
+收集器可能被长驻复用（多次解码共用），但**模型栈必须按解码隔离** —— 所以栈在作用域上下文里，不在收集器里：
 
 ```swift
-func jcProbe(_ key: Key) -> JCProbe {
-    if let raw = try? decodeIfPresent(JCAny.self, forKey: key) { return .value(raw.storage) }
-    return contains(key) ? .null : .missing
-}
-```
-
-#### 线程隔离
-
-模型栈和诊断累积都是**按线程隔离**的（`Thread.current.threadDictionary`）。
-
-> ⚠️ 之前是进程级全局：两个线程并发解码会互相串 —— 模型名张冠李戴、
->    一方清空另一方的诊断。解码是同步的、不会跨线程，所以按线程隔离就够。
-
-#### 嵌套模型
-
-模型名用**栈**维护，`beginModel` / `endModel` 在宏生成的 `init(from:)` 里成对出现：
-
-```swift
+// 宏生成的代码
 init(from decoder: Decoder) throws {
-    JCDiagnostics.beginModel("Person")
-    defer { JCDiagnostics.endModel() }
+    ReportScope.pushModel("Person")
+    defer { ReportScope.popModel() }
     ...
 }
 ```
 
-栈空时才产出报告 → 一次顶层 `decode` 对应一份报告，内层模型的问题会归到内层模型名下。
+- 上下文是**线程局部 + 作用域化**（进入 push、退出 pop）-> 不会泄漏到下一次解码。
+- 同步解码全程在同一线程 -> 线程局部足够。
 
-### 6.5 实现要点
+### 6.6 排版
 
-| 点 | 做法 |
-|---|---|
-| **零开销** | 关闭时热路径只有一次普通 `Bool` 读（不加锁、不分配） |
-| **模型名** | 宏在生成的代码里传字符串字面量 `JCDiagnostics.beginModel("Person")` |
-| **嵌套** | 模型名用栈，`beginModel` / `endModel` 成对；栈空时出报告 |
-| **区分 missing/null** | `contains(key)`（`decodeIfPresent` 对两者都返回 nil） |
-| **实际类型** | 从 `JCValue.typeName` 取，detail 里附带值本身（截断 40 字符） |
+```
+[JSONCodable] Person — 3 个字段，2 处降级
+  ✅ name    = "Tom"       ← 原样取到
+  🔧 age     = 18          ← 从 String 强转
+  ⚠️ email   = ""          ← key 缺失，用默认值兜底
+```
 
-**验证结果**：
+- 列宽按内容动态对齐；值超长截断到 40 字符。
+- 嵌套字段显示完整路径（模型名 + 字段名）。
 
-- 六种 kind 能精确区分
-- `handler` 逐条回调、`reporter` 每模型一次
-- 关闭时 `reporter` 完全不被调用
-- 干净数据产出空报告（`summary == ""`）
+### 6.7 实测
+
+```
+=== 报告（level = .info）===
+[JSONCodable] Person — 3 个字段，2 处降级
+  ✅ name    = "Tom"       ← 原样取到
+  🔧 age     = 18          ← 从 String 强转
+  ⚠️ email   = ""          ← key 缺失，用默认值兜底
+
+=== 报告（level = .debug）===
+[JSONCodable] Person — 2 处降级
+  🔧 age     = 18          ← 从 String 强转
+  ⚠️ email   = ""          ← key 缺失，用默认值兜底
+```
 
 ## 六·五、`Any` 类型支持（能力四）
 
@@ -748,7 +779,7 @@ null -> data.isNull = true, extra = [:]
 extension Encodable {
     func toJSONData(options: JSONEncoder.OutputFormatting = []) -> Data?
     func toJSONString(options: JSONEncoder.OutputFormatting = []) -> String?
-    func toDictionary() -> [String: Any]?
+    func toDictionary() throws -> [String: Any]
 }
 ```
 
@@ -831,11 +862,10 @@ extension Order {
 | 情况 | 行为 |
 |---|---|
 | 值无法被 JSON 表达（如 `Double.nan`） | `JSONEncoder` 抛 `EncodingError.invalidValue` |
-| `toJSONString()` / `toJSONData()` | 返回 `nil`（不抛） |
-| `toDictionary()` | 返回 `nil` |
-| 诊断系统 | 通过 `JCDiagnostics.encodingFailureHandler` 把失败原因交出去 |
+| `toJSONString()` / `toJSONData()` | **抛错**（原因交给调用方） |
+| `toDictionary()` | **抛错** |
 
-> 编码不走模型栈（`Report` 是解码侧的概念），所以单独一个通道。
+> 编码没有"降级"这回事（要么成功要么失败），所以直接抛错最简单。
 
 ### 6.6.6 实测
 
@@ -1021,8 +1051,8 @@ struct User: Codable {
 ```swift
 extension User {
     init(from decoder: Decoder) throws {
-        JCDiagnostics.beginModel("User")
-        defer { JCDiagnostics.endModel() }
+        ReportScope.pushModel("User")
+        defer { ReportScope.popModel() }
         let c = try decoder.container(keyedBy: CodingKeys.self)
 
         self.id = c.jcDecodeString(forKey: .id)
@@ -1985,7 +2015,7 @@ JSONCodable/
 │   │   │   ├── JCFormat.swift          # 格式描述 + .custom
 │   │   │   └── JCFastDate.swift        # 手写日期解析（快 300×）
 │   │   ├── Diagnostics/
-│   │   │   └── JCDiagnostics.swift     # 逐字段诊断
+│   │   │   └── Report.swift              # 解码报告（收集器 / 字段报告）
 │   │   ├── Transform/
 │   │   │   ├── JCValueTransformer.swift
 │   │   │   └── JCAlias.swift

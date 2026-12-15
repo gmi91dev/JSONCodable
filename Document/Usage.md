@@ -15,7 +15,7 @@ JSONCodable 是一个基于 Swift 宏的容错 JSON 编解码库。它生成的 
 - [`didFinishMapping()` 解码后回调](#didfinishmapping-解码后回调)
 - [`designatedPath` 嵌套路径](#designatedpath-嵌套路径)
 - [`JCAny` 任意 JSON](#jcany-任意-json)
-- [诊断](#诊断)
+- [解码报告](#解码报告)
 - [自定义转换器](#自定义转换器)
 - [编码便捷方法](#编码便捷方法)
 - [注意事项](#注意事项)
@@ -351,49 +351,59 @@ data.rawValue
 
 ---
 
-## 诊断
+## 解码报告
 
-默认关闭，关闭时热路径只有一次 `Bool` 读。
+一次解码之后，拿到「每个字段拿到了什么值、是怎么拿到的」。
+
+**不传收集器时行为完全不变**（容错兜底、不记录、不中断）—— 报告是**按次**的，不是全局开关。
 
 ```swift
-JCDiagnostics.isEnabled = true
-
-JCDiagnostics.reporter = { report in
-    print(report.summary)
-}
-
-let person = try JSONDecoder().decode(Person.self, from: data)
+let report = ReportCollector(level: .info)
+let person = try JSONDecoder().decode(Person.self, from: data, collector: report)
+print(report.summary)
 ```
 
 输出：
 
 ```
-────── [JSONCodable] Person ──────
-  name                 Expected String, got Int(123) → coerced
-  age                  Key not found → using default value
-──────────────────────────────────
-2 issue(s)
+[JSONCodable] Person — 3 个字段，2 处降级
+  ✅ name    = "Tom"       ← 原样取到
+  🔧 age     = 18          ← 从 String 强转
+  ⚠️ email   = ""          ← key 缺失，用默认值兜底
 ```
 
-编码失败（`toJSONString()` 返回 `nil`）的原因走另一个通道：
+### 报告级别
+
+`ReportLevel` 决定**记录哪些字段**：
+
+| level | 记录什么 |
+|---|---|
+| `.info` | **全部**字段（原样取到的 + 各种降级的）—— 想看完整的解析结果 |
+| `.debug` | **只记录有问题的**字段 —— 只看异常，噪声小 |
+
+### 处理方式
+
+| `FieldReport.type` | 何时产生 | 最终取值 |
+|---|---|---|
+| `.origin` | 直接从 JSON 取到 | 原值 |
+| `.coerced(from:)` | 类型不符但强转成功 | 强转后的值 |
+| `.fallback(.missingKey)` | key 不存在 | 初始值 |
+| `.fallback(.nullValue)` | 值为 `null` | 初始值 |
+| `.fallback(.invalidEnum)` | 枚举原始值非法 | 初始值 |
+| `.fallback(.typeMismatch)` | 类型不对且转不了 | 初始值 |
+
+### 结构化数据
+
+除了排版好的文本，收集器里还有结构化的数据（给统计、上报、测试断言用）：
 
 ```swift
-JCDiagnostics.encodingFailureHandler = { error in print(error) }
+report.fields            // 每个字段的报告（有序）
+report.issues            // 其中"没拿到原值"的那些
+report.fields["age"]     // 按字段路径索引
 ```
 
-六种诊断类型：
-
-| Kind | 何时产生 |
-|---|---|
-| `missingKey` | key 不存在 |
-| `nullValue` | 值是 `null` |
-| `coerced` | 类型不符但强转成功 |
-| `typeMismatch` | 类型不符且转不了 |
-| `invalidEnum` | 枚举原始值非法 |
-| `fallback` | 兜底 |
-
-逐条回调：`JCDiagnostics.handler = { d in ... }`
-手动取走：`JCDiagnostics.drain()`
+> ⚠️ `FieldReport.value` 是 `Any?`（模型里的值可能是任意类型）—— 只适合给人看，
+> 直接 JSON 序列化时 `true` 会被 `NSNumber` 变成 `1`。
 
 ---
 
@@ -423,10 +433,12 @@ public protocol JCValueTransformer: Sendable {
 
 ## 编码便捷方法
 
+编码失败**直接抛错**，原因交给调用方处理：
+
 ```swift
-person.toJSONString()
-person.toJSONData(options: [.prettyPrinted])
-person.toDictionary()
+let text = try person.toJSONString()
+let data = try person.toJSONData(options: [.prettyPrinted])
+let dict = try person.toDictionary()
 ```
 
 ---

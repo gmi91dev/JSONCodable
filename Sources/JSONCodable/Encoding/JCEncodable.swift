@@ -12,34 +12,36 @@ extension Encodable {
 
     /// 编码成 JSON 字符串
     ///
-    /// - 失败返回 nil，原因通过 `JCDiagnostics.encodingFailureHandler` 拿。
-    public func toJSONString(options: JSONEncoder.OutputFormatting = []) -> String? {
-        guard let data = toJSONData(options: options) else { return nil }
-        return String(data: data, encoding: .utf8)
+    /// - 失败直接抛错（原因交给调用方处理）
+    public func toJSONString(options: JSONEncoder.OutputFormatting = []) throws -> String {
+        let data = try toJSONData(options: options)
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw EncodingError.invalidValue(self, .init(
+                codingPath: [], debugDescription: "不是合法的 UTF-8 字符串"))
+        }
+        return text
     }
 
     /// 编码成 JSON 数据
     ///
-    /// - 失败返回 nil，原因通过 `JCDiagnostics.encodingFailureHandler` 拿。
-    public func toJSONData(options: JSONEncoder.OutputFormatting = []) -> Data? {
+    /// - 失败直接抛错（原因交给调用方处理）
+    public func toJSONData(options: JSONEncoder.OutputFormatting = []) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = options
-        do {
-            return try encoder.encode(self)
-        } catch {
-            JCDiagnostics.encodingFailureHandler?(error)
-            return nil
-        }
+        return try encoder.encode(self)
     }
 
     /// 编码成 Foundation 字典（调试 / 旧接口兼容用）
     ///
     /// - 注意：会经过 JSON 中转，数值会变成 `NSNumber`。
     ///   需要精确类型时用 `toJSONData` + `JSONSerialization` 自己处理。
-    public func toDictionary() -> [String: Any]? {
-        guard let data = toJSONData(),
-              let obj = try? JSONSerialization.jsonObject(with: data),
-              let dict = obj as? [String: Any] else { return nil }
+    public func toDictionary() throws -> [String: Any] {
+        let data = try toJSONData()
+        let object = try JSONSerialization.jsonObject(with: data)
+        guard let dict = object as? [String: Any] else {
+            throw EncodingError.invalidValue(self, .init(
+                codingPath: [], debugDescription: "顶层不是字典"))
+        }
         return dict
     }
 }

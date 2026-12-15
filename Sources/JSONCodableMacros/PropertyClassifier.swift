@@ -26,7 +26,7 @@ enum PropertyRole {
 }
 
 /// 解码入口的形态
-enum DecodeKind {
+enum DecodeType {
     case int, double, float, bool, string
     /// Int8 / Int16 / Int32 / Int64 / UInt … —— 走 Int 快路径再精确转换
     case integer
@@ -69,7 +69,7 @@ struct ClassifiedProperty {
     // T?
     let isOptionalType: Bool
     let role: PropertyRole
-    let decodeKind: DecodeKind
+    let decodeType: DecodeType
     // 初始值源码
     let initializer: String?
     // @JCFormat(...) 的参数源码
@@ -251,7 +251,7 @@ extension PropertyClassifier {
                 typeText: typeText,
                 isOptionalType: isOptionalType,
                 role: role,
-                decodeKind: decodeKind(for: typeText, hasFormat: format != nil),
+                decodeType: decodeType(for: typeText, hasFormat: format != nil),
                 initializer: initSource,
                 formatExpr: format,
                 aliases: aliasList(decl),
@@ -262,7 +262,7 @@ extension PropertyClassifier {
     }
     
     /// 类型 -> 解码入口
-    static func decodeKind(for typeText: String, hasFormat: Bool) -> DecodeKind {
+    static func decodeType(for typeText: String, hasFormat: Bool) -> DecodeType {
         if hasFormat { return .formatted }
         
         let t = typeText.trimmingCharacters(in: .whitespaces)

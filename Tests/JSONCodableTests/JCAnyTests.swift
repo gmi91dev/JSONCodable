@@ -56,7 +56,7 @@ struct AnyModel: Codable {
     let original = AnyModel(data: JCAny(["a": JCAny(1), "b": JCAny("x")]),
                             list: [JCAny(1), JCAny(2)],
                             map: ["k": JCAny("v")])
-    let json = original.toJSONString() ?? ""
+    let json = try original.toJSONString()
     let back = try JSONDecoder().decode(AnyModel.self, from: Data(json.utf8))
     #expect(back.data.objectValue?["a"]?.intValue == 1)
     #expect(back.list.count == 2)

@@ -133,13 +133,17 @@ extension JCCodableMacro {
         let lines = props.map { p -> String in
             
             let key = ".\(p.codingKeyName)"
+            /// 默认值（`@autoclosure` 传进去，用得上才构造）
+            let def = p.initializer ?? "nil"
+            /// 别名兜底（没有别名就是空串）
+            let alias = p.aliases.isEmpty ? "" : ", alias: { \(aliasCall(p)) }"
 
             if p.isRequired {
                 // 必填：解不到抛错
                 if p.formatExpr != nil {
-                    return "        self.\(p.name) = try c.jcDecodeRequiredFormatted(\(p.typeText).self, forKey: \(key), Self.\(formatConstantName(p)))"
+                    return "        self.\(p.name) = try c.jcDecodeRequiredFormatted(\(p.typeText).self, forKey: \(key), format: Self.\(formatConstantName(p)))"
                 }
-                switch p.decodeKind {
+                switch p.decodeType {
                 case .int:
                     return "        self.\(p.name) = try c.jcDecodeRequiredInt(forKey: \(key))"
                 case .integer:
@@ -156,42 +160,37 @@ extension JCCodableMacro {
             }
 
             if p.formatExpr != nil {
-                let fallback = p.initializer ?? "nil"
-                return """
-                        self.\(p.name) = c.jcDecodeFormatted(\(p.typeText).self, forKey: \(key), Self.\(formatConstantName(p))) ?? \(fallback)
-                """
+                return "        self.\(p.name) = c.jcDecodeFormatted(\(p.typeText).self, forKey: \(key), default: \(def), format: Self.\(formatConstantName(p))\(alias))"
             }
 
+            // 注意：调用串不带右括号，`default:` / `alias:` 跟在后面补
             let call: String
-            let aliasFallback: String = p.aliases.isEmpty ? "" : " ?? " + aliasCall(p)
-
-            switch p.decodeKind {
+            switch p.decodeType {
             case .int:
-                call = "c.jcDecodeInt(forKey: \(key))"
+                call = "c.jcDecodeInt(forKey: \(key)"
             case .integer:
-                call = "c.jcDecodeInteger(forKey: \(key))"
+                call = "c.jcDecodeInteger(forKey: \(key)"
             case .double:
-                call = "c.jcDecodeDouble(forKey: \(key))"
+                call = "c.jcDecodeDouble(forKey: \(key)"
             case .float:
-                call = "c.jcDecodeFloat(forKey: \(key))"
+                call = "c.jcDecodeFloat(forKey: \(key)"
             case .bool:
-                call = "c.jcDecodeBool(forKey: \(key))"
+                call = "c.jcDecodeBool(forKey: \(key)"
             case .string:
-                call = "c.jcDecodeString(forKey: \(key))"
+                call = "c.jcDecodeString(forKey: \(key)"
             case .any:
-                call = "c.jcDecodeAny(forKey: \(key))"
+                call = "c.jcDecodeAny(forKey: \(key)"
             case .anyObject:
-                call = "c.jcDecodeAnyObject(forKey: \(key))"
+                call = "c.jcDecodeAnyObject(forKey: \(key)"
             case .anyArray:
-                call = "c.jcDecodeAnyArray(forKey: \(key))"
+                call = "c.jcDecodeAnyArray(forKey: \(key)"
             case .generic:
-                call = "c.jcDecodeValue(\(p.typeText).self, forKey: \(key))"
+                call = "c.jcDecodeValue(\(p.typeText).self, forKey: \(key)"
             case .formatted:
-                call = "c.jcDecodeValue(\(p.typeText).self, forKey: \(key))"
+                call = "c.jcDecodeValue(\(p.typeText).self, forKey: \(key)"
             }
 
-            let fallback = p.initializer ?? "nil"
-            return "        self.\(p.name) = \(call)\(aliasFallback) ?? \(fallback)"
+            return "        self.\(p.name) = \(call), default: \(def)\(alias))"
         }
 
         var body = lines.joined(separator: "\n")
@@ -201,8 +200,8 @@ extension JCCodableMacro {
 
         return """
             init(from decoder: Decoder) throws {
-                JCDiagnostics.beginModel("\(typeName)")
-                defer { JCDiagnostics.endModel() }
+                ReportScope.pushModel("\(typeName)")
+                defer { ReportScope.popModel() }
                 let c = try decoder.container(keyedBy: CodingKeys.self)
         \(body)
             }
@@ -212,7 +211,7 @@ extension JCCodableMacro {
     /// 生成别名兜底调用：`decoder.jcDecodeAliasInt(aliases: ["user_id"])`
     private static func aliasCall(_ p: ClassifiedProperty) -> String {
         let list = "[" + p.aliases.map { "\"\($0)\"" }.joined(separator: ", ") + "]"
-        switch p.decodeKind {
+        switch p.decodeType {
         case .int:
             return "decoder.jcDecodeAliasInt(aliases: \(list))"
         case .integer:

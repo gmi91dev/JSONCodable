@@ -39,7 +39,7 @@ struct Order: Codable {
                   price: 19.99,
                   avatar: Data("hi".utf8),
                   id: "A1")
-    let json = o.toJSONString() ?? ""
+    let json = try o.toJSONString()
     #expect(json.contains("\"createdAt\":\"2023-11-14T22:13:20Z\""))
     #expect(json.contains("\"updatedAt\":1700000000123"))
     #expect(json.contains("\"price\":19.99"))
@@ -75,7 +75,7 @@ struct PriceModel: Codable {
 @Test func 自定义转换器双向生效() throws {
     let m = try JSONDecoder().decode(PriceModel.self, from: Data("{\"price\":1990}".utf8))
     #expect(m.price == Decimal(string: "19.9"))
-    #expect(m.toJSONString() == "{\"price\":1990}")
+    #expect(try m.toJSONString() == "{\"price\":1990}")
 }
 
 // ============================================================================

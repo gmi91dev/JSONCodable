@@ -144,8 +144,8 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
         var unsigned: UInt64 = 0
     }
     """)
-    #expect(code.contains("c.jcDecodeInteger(forKey: .small)"))
-    #expect(code.contains("c.jcDecodeInteger(forKey: .unsigned)"))
+    #expect(code.contains("c.jcDecodeInteger(forKey: .small, default: 0)"))
+    #expect(code.contains("c.jcDecodeInteger(forKey: .unsigned, default: 0)"))
 }
 
 @Test func Int_仍然走_jcDecodeInt() throws {
@@ -155,7 +155,7 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
         var count: Int = 0
     }
     """)
-    #expect(code.contains("c.jcDecodeInt(forKey: .count)"))
+    #expect(code.contains("c.jcDecodeInt(forKey: .count, default: 0)"))
 }
 
 @Test func 必填字段带格式用_requiredFormatted() throws {

@@ -97,7 +97,6 @@ final class ViewModel: ObservableObject {
     
     init() {
         self.student = Student()
-        JCDiagnostics.isEnabled = true
     }
     
     init(_ student: Student) {
@@ -106,18 +105,13 @@ final class ViewModel: ObservableObject {
     
     func getStudentInfo() {
         
-        JCDiagnostics.reporter = { [weak self] report in
-            let text = report.summary
-            Task { @MainActor in
-                self?.report = text
-            }
-        }
-        
         var tmp = Student()
         let mData = #"{"info": {"name": "李小四","gender": "male", "age": "8", "isLocal": 1}, "scores": [{"title": "语文", "point": 30.8}, {"title": "数学", "point": "90"}], "parents": [{"title": "爸爸", "name": "李四", "age": 35, "isLocal": true, "work_state": "1"}, {"title": "妈妈", "name": "王桂花", "age": 32, "isLocal": false, "work_state": "-1"}], "updatedAt": "2024-05-26T08:00:00Z"}"#
         do {
-            let m = try JSONDecoder().decode(Student.self, from: Data(mData.utf8))
+            let collector = ReportCollector(level: .info)
+            let m = try JSONDecoder().decode(Student.self, from: Data(mData.utf8), collector: collector)
             tmp = m
+            report = collector.summary
         } catch {
             report = "解析失败：\(error.localizedDescription)"
         }
