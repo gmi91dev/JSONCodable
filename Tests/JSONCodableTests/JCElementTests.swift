@@ -48,7 +48,7 @@ struct ElemEstateAlias: Codable {
     // 正常数组走原来的快路径，报告里记原样
     let c = ReportCollector(level: .info)
     let json = #"{"houses":[{"city":"X"},{"city":"Y"}]}"#
-    _ = try JSONDecoder().decode(ElemEstate.self, from: Data(json.utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ElemEstate.self, from: Data(json.utf8))
     let houses = c.fields.first { $0.propertyName == "houses" }
     #expect(houses?.type == .origin)
     let value = houses?.value as? [ElemHouse]
@@ -58,7 +58,7 @@ struct ElemEstateAlias: Codable {
 @Test func 集合丢了元素_报告记为coerced() throws {
     let c = ReportCollector(level: .info)
     let json = #"{"houses":[{"city":"X"},["oops"]]}"#
-    _ = try JSONDecoder().decode(ElemEstate.self, from: Data(json.utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ElemEstate.self, from: Data(json.utf8))
     let houses = c.fields.first { $0.propertyName == "houses" }
     #expect(houses?.type == .coerced(from: "Array"))
 }
@@ -290,4 +290,44 @@ struct DictEnumModel: Codable {
     let e = try JSONDecoder().decode(DictEnumModel.self, from: Data(json.utf8))
     #expect(e.map["a"] == nil)
     #expect(e.map["b"] == .b)
+}
+
+// ============================================================================
+// 可选字典 [String: T]?
+// ============================================================================
+
+@JCCodable
+struct OptDictEstate: Codable {
+    @JCCoerce(.stringifiedJSON)
+    var map: [String: Int]?
+}
+
+@JCCodable
+struct OptDictAliasEstate: Codable {
+    @JCAlias("m")
+    @JCCoerce(.stringifiedJSON)
+    var map: [String: Int]?
+}
+
+@Test func 可选字典里一个值坏掉_其它照常拿() throws {
+    let json = #"{"map":{"a":1,"b":"2"}}"#
+    let e = try JSONDecoder().decode(OptDictEstate.self, from: Data(json.utf8))
+    #expect(e.map == ["a": 1])
+}
+
+@Test func 可选字典缺失是nil() throws {
+    let e = try JSONDecoder().decode(OptDictEstate.self, from: Data("{}".utf8))
+    #expect(e.map == nil)
+}
+
+@Test func 可选字典收到字符串化JSON() throws {
+    let json = #"{"map":"{\"a\":1,\"b\":2}"}"#
+    let e = try JSONDecoder().decode(OptDictEstate.self, from: Data(json.utf8))
+    #expect(e.map == ["a": 1, "b": 2])
+}
+
+@Test func 可选字典也能用别名() throws {
+    let json = #"{"m":{"a":1,"b":"2"}}"#
+    let e = try JSONDecoder().decode(OptDictAliasEstate.self, from: Data(json.utf8))
+    #expect(e.map == ["a": 1])
 }

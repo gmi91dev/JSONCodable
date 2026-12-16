@@ -348,19 +348,19 @@ public struct JCAny: Decodable, Encodable, Equatable, Hashable, Sendable {
     public var rawValue: Any
 }
 
-// ===== 输入侧便捷方法 =====
-extension Decodable {
-    static func decode(from data: Data, using decoder: JSONDecoder = .init()) -> Self?
-    static func decode(from jsonText: String, using decoder: JSONDecoder = .init()) -> Self?
-    /// 从深层路径取子树解码，"data.user" / "data.list"
-    static func decode(atPath path: String, from data: Data,
-                       using decoder: JSONDecoder = .init()) -> Self?
-}
-extension JSONDecoder {
-    func decode<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String) throws -> T
-}
-extension Array where Element: Decodable {
-    static func decode(from data: Data, using decoder: JSONDecoder = .init()) -> [Element]?
+// ===== 输入侧：唯一入口 JCDecoder =====
+public struct JCDecoder {
+    public var decoder: JSONDecoder
+    public var collector: ReportCollector?
+    public init(decoder: JSONDecoder = JSONDecoder(), collector: ReportCollector? = nil)
+
+    /// 从 JSON 文本 / JSON 字符串解码；atPath 空串 = 整棵文档
+    public func decode<T: Decodable>(_ type: T.Type, atPath path: String = "", from data: Data) throws -> T
+    public func decode<T: Decodable>(_ type: T.Type, atPath path: String = "", from jsonString: String) throws -> T
+
+    /// 一次性默认配置
+    public static func decode<T: Decodable>(_ type: T.Type, atPath path: String = "", from data: Data) throws -> T
+    public static func decode<T: Decodable>(_ type: T.Type, atPath path: String = "", from jsonString: String) throws -> T
 }
 ```
 
@@ -375,15 +375,16 @@ extension Array where Element: Decodable {
 | `dateDecodingStrategy` | 用 `@JCFormat` 逐字段声明（字段级比全局准） |
 | `keyDecodingStrategy` | 用 `JSONDecoder` 自带的（对宏生成的代码完全生效，实测见 §7.2） |
 
-需要配置解码器时，直接传你自己的 `JSONDecoder`：
+需要配置解码器时，把自己的 `JSONDecoder` 交给 `JCDecoder`：
 
 ```swift
-extension Decodable {
-    static func decode(from data: Data, using decoder: JSONDecoder = .init()) -> Self?
-}
+let decoder = JSONDecoder()
+decoder.keyDecodingStrategy = .convertFromSnakeCase
+let reader = JCDecoder(decoder: decoder)
+let user = try reader.decode(User.self, from: data)
 ```
 
-**不发明配置对象，不遮蔽 Foundation。**
+**不发明配置对象，不对 `JSONDecoder` / `Decodable` 加扩展方法。**
 
 ## 五、宏展开规则（详细）
 
@@ -508,6 +509,7 @@ public struct FieldReport: CustomStringConvertible {
 
     public enum HandlingType: Sendable, Equatable {
         case origin                          // 原样取到
+        case alias                           // 别名命中
         case coerced(from: String)            // 强转来的
         case fallback(FallbackType)           // 用默认值兜底
         public enum FallbackType: String {
@@ -738,6 +740,9 @@ response.extra.mapValues(\.rawValue)
 **类型强转默认关闭**（用户定）：类型不符就是类型不符 —— 用属性初始值，必填字段抛错。
 要在某个属性上强转，标 `@JCCoerce`，**规则必传**：
 `.scalar`（标量互转）/ `.stringifiedJSON`（字符串化二次解析）/ `.custom(规则)`（自己的规则）。
+
+适用范围：`JCAny` 字段和带 `@JCFormat` 的字段**不吃** `@JCCoerce` ——
+前者本来就是「任意 JSON」，后者的转换由格式决定。
 **集合不做强转**：元素类型对不上就跳过那个元素。
 
 ### 6.5.7.2 字符串化 JSON 的策略保真
@@ -750,26 +755,29 @@ response.extra.mapValues(\.rawValue)
 | `keyDecodingStrategy = .convertFromSnakeCase` | 默认 `.useDefaultKeys` → snake_case 的 key 找不到 → 字段**静默**用默认值 |
 
 **解码作用域** —— `JCDecodeScope`
-库自己的入口点（`decode(_:from:collector:)` / `decode(_:fromJSONStringData:)` / `decode(_:fromJSONString:)` / `decode(_:from:atPath:collector:)`
-/ `Decodable.decode(from:using:)` 等）把源 `JSONDecoder` 实例记进线程局部作用域，
+库自己的入口 `JCDecoder`（唯一入口）把源 `JSONDecoder` 实例记进线程局部作用域，
 二次解析用的 decoder 按它的策略配出来 —— 精确、无反射开销。
+复制的设置：`dateDecodingStrategy` / `keyDecodingStrategy` / `dataDecodingStrategy` /
+`nonConformingFloatDecodingStrategy` / `userInfo` / `allowsJSON5`。
 
-**标准 `JSONDecoder().decode(_:from:)` 进不了作用域**：它不经过库的入口点，拿不到源 decoder。
+**聚合入口** —— `JCDecoder`：把 decoder（策略）、收集器、路径收在一处；
+库的入口只此一个（不对 `JSONDecoder` / `Decodable` 加扩展）；内部仍然是 Foundation 的 `JSONDecoder`。
+
+**标准 `JSONDecoder().decode(_:from:)` 进不了作用域**（支持，但有限制：无收集器、无路径、
+字段级字符串化的二次解析不会用调用方的 decoder 配置）。
 这时字符串化字段的二次解析只能用默认 decoder —— **日期 / snake_case 会退回默认行为**。
 这是已知限制：**不做运行时反射**（见 §2.2 非目标）。需要策略保真就走库的入口点。
 
-**顶层就是字符串**（整个响应体被做成 `"{\"orders\":[...]}"`）—— 原生 `decode(_:from:)` 直接 `typeMismatch`。
-库提供顶层方法：
+**顶层就是字符串**（整个响应体被做成 `"{\"orders\":[...]}"`）—— 库的入口自动判断：
+顶层是字符串就展开一层，再解；不是就按普通 JSON 解（目标类型是 `String` 时不展开）。
 
 ```swift
-// 响应体是 Data 或 String 都有重载
-let page = try JSONDecoder().decode(Page.self, fromJSONStringData: data)
-let page = try JSONDecoder().decode(Page.self, fromJSONString: text)
+let page = try decoder.decode(Page.self, from: data, collector: nil)
+let page = Page.decode(from: data, using: decoder)
+let page = try JCDecoder(decoder: decoder).decode(Page.self, from: data)
 ```
 
-- 先取出顶层字符串，再用**同一个 decoder** 解一次 —— 策略不丢
-- 顶层不是字符串时抛 `DecodingError.typeMismatch`（不做兼容；要兼容由用户自己判断）
-- 对应 `Decodable.decode(fromJSONString:using:)` 便捷方法（Data / String 两个重载）
+- 展开后用**同一个 decoder** 解 —— 配置照旧生效
 
 **日期字段是字符串时推荐用 `@JCFormat`**（如 `@JCFormat(.iso8601)`）：
 它从原始值出发，跟 decoder 的策略完全无关，任何路径都对。
@@ -2132,7 +2140,7 @@ JSONCodable/
 │   │   │   ├── JCCoercion.swift        # 强转方式（none / builtin / 自定义规则）
 │   │   │   ├── JCDecode.swift          # KeyedDecodingContainer 扩展（含诊断记录）
 │   │   │   ├── JCPath.swift            # designatedPath（superDecoder 下钻）
-│   │   │   ├── JCString.swift          # 字符串输入的解码入口（jsonText / jsonString）
+│   │   │   ├── JCString.swift          # 顶层字符串自动展开 + 字符串化 JSON 二次解析
 │   │   │   ├── JCElements.swift        # 集合元素逐个解（元素不做强转）
 │   │   │   └── JCDecodeScope.swift     # 解码作用域（报告收集 + 沿用调用方 decoder 的策略）
 │   │   ├── Format/

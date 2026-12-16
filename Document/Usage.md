@@ -73,6 +73,47 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 
 ---
 
+## 入口
+
+库只有一个入口：**`JCDecoder`** —— 把 decoder（策略）、收集器、路径收在一处。
+
+```swift
+let decoder = JSONDecoder()
+decoder.keyDecodingStrategy = .convertFromSnakeCase
+
+let reader = JCDecoder(decoder: decoder, collector: ReportCollector(level: .debug))
+
+try reader.decode(Page.self, from: data)                        // Data
+try reader.decode(Page.self, from: jsonString)                  // String
+
+// 一次性默认配置
+try JCDecoder.decode(Page.self, from: data)
+try JCDecoder.decode(Page.self, from: jsonString)
+try reader.decode(Page.self, atPath: "data", from: data)        // 取子树（Data）
+try reader.decode(Page.self, atPath: "data", from: jsonString)  // 取子树（String）
+```
+
+- `atPath` 不给就是整棵文档（空串 = 整棵）
+- 顶层是 JSON 字符串时自动展开一层；目标类型是 `String` 时不展开
+- 报告：`collector` 传进去就有
+- 库内部仍然用 Foundation 的 `JSONDecoder` 解码，没有自研 decoder
+- 不对 `JSONDecoder` / `Decodable` 加任何扩展方法 —— 用户想自己加扩展不会冲突
+
+### 标准 `JSONDecoder().decode(_:from:)` 也能用
+
+容错解码全部生效，但做不到这几件事（要哪件就换 `JCDecoder`）：
+
+| 做不到的事 | 说明 |
+|---|---|
+| 逐字段解码报告 | 没有地方传 `ReportCollector` |
+| 按路径取子树 | `atPath:` 用不了 |
+| 顶层是字符串的响应 | 响应体是 `"{\"orders\":[...]}"` 这种时解不了，报类型不对 |
+| 字段里包着的 JSON | 标了 `@JCCoerce(.stringifiedJSON)` 的字段，里面的日期、下划线转驼峰等**不会**按你在 decoder 上配的来，可能拿到默认值 |
+
+除了这几件，其它都照常：类型不符用初始值、必填字段抛错、集合里坏元素跳过、`@JCAlias`、`@JCFormat`、`@JCCoerce(.scalar)` 都正常。
+
+---
+
 ## 属性语义：初始值 = 默认值，无初始值 = 必填
 
 | 写法 | 缺失 / null / 类型不符时 |
@@ -180,39 +221,34 @@ Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来
 | 全部解不出来 | 整个字典降级为空（必填抛错） |
 | 值是字符串化的 JSON | 二次解析 |
 
+可选字典 `[String: T]?` 一样逐项解；key 缺失或值为 `null` 仍是 `nil`。
+
 ### 字符串化 JSON
 
 后端有时把 JSON 塞进字符串字段，甚至把整个响应体做成字符串。
 
-**字段级**（`{"orders": "[...]"}`）：库的容错会**自动二次解析**，不用你管。
+**字段级**（`{"orders": "[...]"}`）：标了 `@JCCoerce(.stringifiedJSON)` 的属性会二次解析
+（见「类型强转」一节的适用范围）。不标就是普通字符串，不会转。
 
-**顶层**（整个响应体是 `"{\"orders\":[...]}"`）：原生 `decode(_:from:)` 会直接 `typeMismatch`
-—— JSONDecoder 只按结构解，它不知道字符串里装着 JSON。用库的方法：
+**顶层**（整个响应体是 `"{\"orders\":[...]}"`）：库的入口会自己判断 ——
+顶层是字符串就展开一层再解，不是就按普通 JSON 解：
 
 ```swift
-// 顶层是 JSON 字符串（响应体是 Data）
-let page = try JSONDecoder().decode(Page.self, fromJSONStringData: data)
-
-// 响应体是 String 也行
-let page = try JSONDecoder().decode(Page.self, fromJSONString: text)
-
-// 便捷写法
-let page = Page.decode(fromJSONStringData: data)
-let page = Page.decode(fromJSONString: text)
+let page = try reader.decode(Page.self, from: data)
+let page = try reader.decode(Page.self, from: data)
+let page = try reader.decode(Page.self, from: data)
 ```
 
-> ⚠️ 顶层必须是 JSON 字符串。不是的话抛 `DecodingError.typeMismatch` ——
-> 不会替你当普通 JSON 解。普通 JSON 请用 `decode(_:from:)`。
+> 目标类型是 `String` 时不展开 —— 顶层字符串本身就是值。
 
-二次解析**沿用调用方的 decoder 策略**（日期、key）—— 所以下面这种也能正确解：
+日期、key 等设置照旧生效：
 
 ```swift
 let decoder = JSONDecoder()
 decoder.keyDecodingStrategy = .convertFromSnakeCase
 decoder.dateDecodingStrategy = .iso8601
 
-// 字符串化 + snake_case + ISO8601 日期
-let page = try decoder.decode(Page.self, fromJSONStringData: data)
+let page = try reader.decode(Page.self, from: data)
 ```
 
 > ⚠️ 日期字段如果是字符串，**推荐用 `@JCFormat`**（比如 `@JCFormat(.iso8601)`）：
@@ -277,6 +313,21 @@ struct Order: Codable {
 规则只在这个属性上生效；转不了（返回 `nil`）→ 用属性初始值。
 
 > 集合**不做**强转：元素类型对不上就跳过那个元素（见下节）。
+
+### 适用范围
+
+| 情况 | `@JCCoerce` 的效果 |
+|---|---|
+| 标量属性（`Int` / `String` / `Bool` / `Double` …） | ✅ 按规则转 |
+| 枚举属性 | ✅ 规则把原始值转成 `RawValue`，库再重建 |
+| 模型 / 集合属性 | ✅ `.stringifiedJSON` 二次解析；`.custom(规则)` 由规则给出整个值 |
+| 可选属性（`Int?` …） | ✅ 按规则转（取 `Optional` 里的类型） |
+| `JCAny` 属性 | ❌ **不生效** —— `JCAny` 本来就是「任意 JSON」，字符串化 JSON 始终会再解析 |
+| 带 `@JCFormat` 的属性 | ❌ **不生效** —— 格式优先，`@JCFormat` 决定怎么转 |
+
+> `.scalar` 只认 `Int` / `Double` / `Float` / `CGFloat` / `Bool` / `String` 这几个类型；
+> 枚举的 `RawValue` 也只覆盖 `String` / `Int` / `Double` / `Float`
+> （`enum E: Int64` 这类要自己写规则）。
 
 ---
 
@@ -479,16 +530,15 @@ struct Person: Codable {
 
 ```swift
 // → User?
-let user = User.decode(atPath: "data.user", from: data)
-
-// 或
-let decoder = JSONDecoder()
-let user = try decoder.decode(User.self, from: data, atPath: "data.user")
+let reader = JCDecoder()
+let user = try reader.decode(User.self, atPath: "data.user", from: data)
 
 // 也要解码报告的话，传收集器
 let report = ReportCollector(level: .info)
-let user = try decoder.decode(User.self, from: data, atPath: "data.user", collector: report)
+let user = try JCDecoder(collector: report).decode(User.self, atPath: "data.user", from: data)
 ```
+
+> `atPath` 有默认值（空串 = 整棵文档），所以不带路径的解码和带路径的解码是**同一个方法**。
 
 - 单次解析（`superDecoder` 逐层下钻），不重新序列化
 - 保留 decoder 配置（`keyDecodingStrategy` 等）
@@ -550,15 +600,15 @@ data.rawValue
 
 ```swift
 let report = ReportCollector(level: .info)
-let person = try JSONDecoder().decode(Person.self, from: data, collector: report)
+let person = try JCDecoder(collector: report).decode(Person.self, from: data)
 print(report.summary)
 ```
 
-`decode(atPath:)` 也支持同一个收集器：
+带 `atPath` 也支持同一个收集器：
 
 ```swift
 let report = ReportCollector(level: .info)
-let person = try JSONDecoder().decode(Person.self, from: data, atPath: "data.person", collector: report)
+let person = try JCDecoder(collector: report).decode(Person.self, atPath: "data.person", from: data)
 ```
 
 输出：
@@ -584,6 +634,7 @@ let person = try JSONDecoder().decode(Person.self, from: data, atPath: "data.per
 | `FieldReport.type` | 何时产生 | 最终取值 |
 |---|---|---|
 | `.origin` | 直接从 JSON 取到 | 原值 |
+| `.alias` | 标准 key 取不到，从 `@JCAlias` 的候选 key 取到 | 别名上的值 |
 | `.coerced(from:)` | 类型不符但强转成功 | 强转后的值 |
 | `.fallback(.missingKey)` | key 不存在 | 初始值 |
 | `.fallback(.nullValue)` | 值为 `null` | 初始值 |

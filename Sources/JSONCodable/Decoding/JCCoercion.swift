@@ -95,13 +95,29 @@ func jcCoercedValue(_ rule: JCCoercion?, _ raw: JCValue, to type: Any.Type) -> A
 
 extension JCScalarCoerce {
 
-    /// 按目标类型做标量转换
+    /// 按目标类型做标量转换（目标是 `Optional` 时取里面的类型）
     static func value(_ raw: JCValue, to type: Any.Type) -> Any? {
-        if type == Int.self { return toInt(raw) }
-        if type == Double.self { return toDouble(raw) }
-        if type == Float.self { return toDouble(raw).map { Float($0) } }
-        if type == Bool.self { return toBool(raw) }
-        if type == String.self { return toString(raw) }
+        let t = jcUnwrappedType(type)
+        if t == Int.self { return toInt(raw) }
+        if t == Double.self { return toDouble(raw) }
+        if t == Float.self { return toDouble(raw).map { Float($0) } }
+        if t == Bool.self { return toBool(raw) }
+        if t == String.self { return toString(raw) }
+        if t == CGFloat.self { return toDouble(raw).map { CGFloat($0) } }
         return nil
     }
+}
+
+/// 取 `Optional` 里面的类型（不是 Optional 就原样返回）
+protocol JCOptionalType {
+    static var jcWrappedType: Any.Type { get }
+}
+
+extension Optional: JCOptionalType {
+    static var jcWrappedType: Any.Type { Wrapped.self }
+}
+
+func jcUnwrappedType(_ type: Any.Type) -> Any.Type {
+    if let t = type as? any JCOptionalType.Type { return t.jcWrappedType }
+    return type
 }

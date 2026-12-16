@@ -48,14 +48,14 @@ struct ShapeAlias: Codable {
 
 @Test func 目标对象收到数组_报告记为类型不符() throws {
     let c = ReportCollector(level: .info)
-    _ = try JSONDecoder().decode(ShapePerson.self, from: Data(#"{"address":[{"city":"X"}]}"#.utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ShapePerson.self, from: Data(#"{"address":[{"city":"X"}]}"#.utf8))
     let address = c.fields.first { $0.propertyName == "address" }
     #expect(address?.type == .fallback(.typeMismatch))
 }
 
 @Test func 字符串化JSON记为coerced() throws {
     let c = ReportCollector(level: .info)
-    _ = try JSONDecoder().decode(ShapePerson.self, from: Data(#"{"address":"{\"city\":\"X\"}"}"#.utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ShapePerson.self, from: Data(#"{"address":"{\"city\":\"X\"}"}"#.utf8))
     let address = c.fields.first { $0.propertyName == "address" }
     #expect(address?.type == .coerced(from: "String"))
 }
@@ -63,7 +63,7 @@ struct ShapeAlias: Codable {
 @Test func 形状对得上时行为不变() throws {
     let c = ReportCollector(level: .info)
     let json = #"{"name":"a","address":{"city":"X"}}"#
-    let p = try JSONDecoder().decode(ShapePerson.self, from: Data(json.utf8), collector: c)
+    let p = try JCDecoder(collector: c).decode(ShapePerson.self, from: Data(json.utf8))
     #expect(p.address.city == "X")
     // 没发生强转 -> 记原样
     let address = c.fields.first { $0.propertyName == "address" }
@@ -104,7 +104,7 @@ struct AtPathPerson: Codable {
 @Test func atPath解码有报告() throws {
     let c = ReportCollector(level: .info)
     let json = #"{"code":0,"data":{"person":{"name":"a","age":"18"}}}"#
-    let p = try JSONDecoder().decode(AtPathPerson.self, from: Data(json.utf8), atPath: "data.person", collector: c)
+    let p = try JCDecoder(collector: c).decode(AtPathPerson.self, atPath: "data.person", from: Data(json.utf8))
     #expect(p.name == "a")
     #expect(p.age == 18)
     #expect(c.fields.count == 2)
@@ -113,14 +113,14 @@ struct AtPathPerson: Codable {
 
 @Test func atPath不传收集器时行为不变() throws {
     let json = #"{"data":{"person":{"name":"a"}}}"#
-    let p = try JSONDecoder().decode(AtPathPerson.self, from: Data(json.utf8), atPath: "data.person")
+    let p = try JCDecoder().decode(AtPathPerson.self, atPath: "data.person", from: Data(json.utf8))
     #expect(p.name == "a")
 }
 
 @Test func atPath便捷方法也支持收集器() throws {
     let c = ReportCollector(level: .info)
     let json = #"{"data":{"person":{"name":"a"}}}"#
-    let p = AtPathPerson.decode(atPath: "data.person", from: Data(json.utf8), collector: c)
+    let p = try? JCDecoder(collector: c).decode(AtPathPerson.self, atPath: "data.person", from: Data(json.utf8))
     #expect(p?.name == "a")
     // info 级别记录全部字段：name 原样取到，age 缺失兜底
     #expect(c.fields.count == 2)
@@ -182,7 +182,7 @@ struct ShapeEstateAlias: Codable {
 @Test func 集合属性收到单个对象_报告记为类型不符() throws {
     let c = ReportCollector(level: .info)
     let json = #"{"houses":{"city":"X"}}"#
-    _ = try JSONDecoder().decode(ShapeEstate.self, from: Data(json.utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ShapeEstate.self, from: Data(json.utf8))
     let houses = c.fields.first { $0.propertyName == "houses" }
     #expect(houses?.type == .fallback(.typeMismatch))
 }

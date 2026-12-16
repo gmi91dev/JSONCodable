@@ -34,9 +34,9 @@ struct ReportInner: Codable {
 
 @Test func 记录每个字段拿到的值和处理方式() throws {
     let c = ReportCollector(level: .info)
-    let m = try JSONDecoder().decode(ReportModel.self, from: Data("""
+    let m = try JCDecoder(collector: c).decode(ReportModel.self, from: Data("""
     {"name":"Tom","age":"18","email":null,"gender":"nope"}
-    """.utf8), collector: c)
+    """.utf8))
 
     #expect(m.name == "Tom")
     #expect(m.age == 18)
@@ -65,12 +65,12 @@ struct ReportInner: Codable {
 
 @Test func info级别记录全部字段_debug级别只记问题字段() throws {
     let all = ReportCollector(level: .info)
-    _ = try JSONDecoder().decode(ReportModel.self, from: Data("{\"name\":\"Tom\"}".utf8), collector: all)
+    _ = try JCDecoder(collector: all).decode(ReportModel.self, from: Data("{\"name\":\"Tom\"}".utf8))
     #expect(all.fields.count == 5)
     #expect(all.issues.count == 4)
 
     let onlyProblems = ReportCollector(level: .debug)
-    _ = try JSONDecoder().decode(ReportModel.self, from: Data("{\"name\":\"Tom\"}".utf8), collector: onlyProblems)
+    _ = try JCDecoder(collector: onlyProblems).decode(ReportModel.self, from: Data("{\"name\":\"Tom\"}".utf8))
     #expect(onlyProblems.fields.count == 4)
     #expect(onlyProblems.fields.allSatisfy { $0.isProblem })
 }
@@ -84,7 +84,7 @@ struct ReportInner: Codable {
 
 @Test func 嵌套模型记录完整路径() throws {
     let c = ReportCollector(level: .info)
-    _ = try JSONDecoder().decode(ReportOuter.self, from: Data("{\"inner\":{\"zip\":123}}".utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ReportOuter.self, from: Data("{\"inner\":{\"zip\":123}}".utf8))
 
     let zip = c.fields.first { $0.propertyName == "zip" }
     #expect(zip?.codingPath == ["ReportInner", "zip"])
@@ -95,7 +95,7 @@ struct ReportInner: Codable {
 
 @Test func summary是排版好的文本() throws {
     let c = ReportCollector(level: .info)
-    _ = try JSONDecoder().decode(ReportModel.self, from: Data("{\"name\":\"Tom\",\"age\":\"18\"}".utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ReportModel.self, from: Data("{\"name\":\"Tom\",\"age\":\"18\"}".utf8))
 
     let text = c.summary
     #expect(text.contains("[JSONCodable] ReportModel"))
@@ -110,13 +110,13 @@ struct AliasModel: Codable {
     var id: String = ""
 }
 
-@Test func 别名命中记为原样_不误报缺失() throws {
+@Test func 别名命中记为别名_不误报缺失() throws {
     let c = ReportCollector(level: .info)
-    let m = try JSONDecoder().decode(AliasModel.self, from: Data("{\"user_id\":\"A\"}".utf8), collector: c)
+    let m = try JCDecoder(collector: c).decode(AliasModel.self, from: Data("{\"user_id\":\"A\"}".utf8))
 
     #expect(m.id == "A")
-    // 别名命中 -> 拿到了真值 -> 不该记成 missingKey
-    #expect(c.fields.first?.type == .origin)
+    // 别名命中 -> 记成 alias，不记成 missingKey，也不算问题
+    #expect(c.fields.first?.type == .alias)
     #expect(c.issues.isEmpty)
 }
 
@@ -139,7 +139,7 @@ struct AliasEnumModel: Codable {
 
 @Test func 别名也没命中才算缺失() throws {
     let c = ReportCollector(level: .info)
-    _ = try JSONDecoder().decode(AliasModel.self, from: Data("{}".utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(AliasModel.self, from: Data("{}".utf8))
 
     #expect(c.fields.first?.type == .fallback(.missingKey))
     #expect(c.issues.count == 1)
@@ -147,8 +147,8 @@ struct AliasEnumModel: Codable {
 
 @Test func 收集器可以复用_每次解码各自独立() throws {
     let c = ReportCollector(level: .info)
-    _ = try JSONDecoder().decode(ReportModel.self, from: Data("{\"name\":\"a\"}".utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ReportModel.self, from: Data("{\"name\":\"a\"}".utf8))
     let first = c.fields.count
-    _ = try JSONDecoder().decode(ReportModel.self, from: Data("{\"name\":\"b\"}".utf8), collector: c)
+    _ = try JCDecoder(collector: c).decode(ReportModel.self, from: Data("{\"name\":\"b\"}".utf8))
     #expect(c.fields.count == first * 2)
 }

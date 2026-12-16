@@ -5,71 +5,31 @@
 //  Created by gmi91 on 2026/12/16.
 //
 // ============================================================================
-// 字符串输入的解码入口（jsonText / jsonString）
-//
-// 包含字符串化 JSON 的二次解析：值是字符串、里面装着真正的 JSON 时，
-// 取出来再用同一个 decoder 解一次。
+// 顶层字符串自动展开 + 字符串化 JSON 的二次解析
 // ============================================================================
 
 import Foundation
 
-// MARK: - JSONDecoder：从字符串解码
+// MARK: - 顶层是 JSON 字符串：自动展开
 
-extension JSONDecoder {
-
-    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
-    ///
-    /// - Parameter jsonString: JSON 字符串的文本
-    public func decode<T: Decodable>(_ type: T.Type, fromJSONString jsonString: String) throws -> T {
-        try decode(type, fromJSONStringData: Data(jsonString.utf8))
-    }
-
-    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
-    ///
-    /// - Parameter jsonStringData: JSON 字符串的 Data
-    public func decode<T: Decodable>(_ type: T.Type, fromJSONStringData jsonStringData: Data) throws -> T {
-        try JCDecodeScope.with(self, collector: nil) {
-            // 顶层必须是字符串 —— 不是的话把真实的 typeMismatch 抛给调用方
-            let text = try decode(String.self, from: jsonStringData)
-            return try decode(type, from: Data(text.utf8))
+/// `data` 的第一个非空白字节像不像 JSON 字符串的起点
+func jcLooksLikeJSONString(_ data: Data) -> Bool {
+    for byte in data {
+        switch byte {
+        case 0x20, 0x09, 0x0A, 0x0D:   // 空白
+            continue
+        default:
+            return byte == 0x22 || byte == 0x27   // `"` 或 `'`（JSON5）
         }
     }
-    
+    return false
 }
 
-// MARK: - Decodable：从字符串解码的便捷方法
-
-extension Decodable {
-
-    /// 从 JSON 文本解码
-    ///
-    /// - Parameter jsonText: JSON 文本
-    public static func decode(from jsonText: String, using decoder: JSONDecoder = .init()) -> Self? {
-        guard let data = jsonText.data(using: .utf8) else { return nil }
-        return decode(from: data, using: decoder)
-    }
-
-    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
-    ///
-    /// - Parameter jsonString: JSON 字符串的文本
-    public static func decode(fromJSONString jsonString: String, using decoder: JSONDecoder = .init()) -> Self? {
-        try? decoder.decode(Self.self, fromJSONString: jsonString)
-    }
-
-    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
-    ///
-    /// - Parameter jsonStringData: JSON 字符串的 Data
-    public static func decode(fromJSONStringData jsonStringData: Data, using decoder: JSONDecoder = .init()) -> Self? {
-        try? decoder.decode(Self.self, fromJSONStringData: jsonStringData)
-    }
-
-    /// 按路径取子树解码（JSON 文本以 String 给出）
-    ///
-    /// - Parameter jsonText: JSON 文本
-    public static func decode(atPath path: String, from jsonText: String, using decoder: JSONDecoder = .init(), collector: ReportCollector? = nil) -> Self? {
-        guard let data = jsonText.data(using: .utf8) else { return nil }
-        return decode(atPath: path, from: data, using: decoder, collector: collector)
-    }
+/// 顶层是 JSON 字符串时取出里面的文本；不是则返回 `nil`
+func jcUnwrappedData(_ data: Data, decoder: JSONDecoder) -> Data? {
+    guard jcLooksLikeJSONString(data) else { return nil }
+    guard let text = try? decoder.decode(String.self, from: data) else { return nil }
+    return Data(text.utf8)
 }
 
 // MARK: - 字符串化 JSON 的二次解析

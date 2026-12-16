@@ -65,8 +65,17 @@ extension Decoder {
 // MARK: - 类型特化的别名入口（宏生成的代码调用）
 extension Decoder {
 
+    /// 别名值里装着字符串化的 JSON 时，再解一次
+    private func jcAliasStringified<T: Decodable>(_ type: T.Type, aliases: [String]) -> T? {
+        jcFirstAlias(aliases) { c, k in
+            guard let sub = try? c.superDecoder(forKey: k) else { return nil }
+            return sub.jcDecodeStringified(type)?.value
+        }
+    }
+
     public func jcDecodeAliasInt(aliases: [String], coercion: JCCoercion? = nil) -> Int? {
         if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(Int.self, forKey: k) }) { return v }
+        if coercion?.allowsStringified == true, let v = jcAliasStringified(Int.self, aliases: aliases) { return v }
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         return jcCoercedValue(coercion, raw, to: Int.self) as? Int
     }
@@ -76,6 +85,7 @@ extension Decoder {
     /// 越界视为类型不符（返回 nil），不截断。
     public func jcDecodeAliasInteger<T: BinaryInteger>(aliases: [String], coercion: JCCoercion? = nil) -> T? {
         if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(Int.self, forKey: k) }), let t = T(exactly: v) { return t }
+        if coercion?.allowsStringified == true, let i: Int = jcAliasStringified(Int.self, aliases: aliases), let t = T(exactly: i) { return t }
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         guard let i = jcCoercedValue(coercion, raw, to: Int.self) as? Int else { return nil }
         return T(exactly: i)
@@ -83,24 +93,28 @@ extension Decoder {
 
     public func jcDecodeAliasDouble(aliases: [String], coercion: JCCoercion? = nil) -> Double? {
         if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(Double.self, forKey: k) }) { return v }
+        if coercion?.allowsStringified == true, let v = jcAliasStringified(Double.self, aliases: aliases) { return v }
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         return jcCoercedValue(coercion, raw, to: Double.self) as? Double
     }
 
     public func jcDecodeAliasFloat(aliases: [String], coercion: JCCoercion? = nil) -> Float? {
         if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(Float.self, forKey: k) }) { return v }
+        if coercion?.allowsStringified == true, let v = jcAliasStringified(Float.self, aliases: aliases) { return v }
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         return jcCoercedValue(coercion, raw, to: Float.self) as? Float
     }
 
     public func jcDecodeAliasBool(aliases: [String], coercion: JCCoercion? = nil) -> Bool? {
         if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(Bool.self, forKey: k) }) { return v }
+        if coercion?.allowsStringified == true, let v = jcAliasStringified(Bool.self, aliases: aliases) { return v }
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         return jcCoercedValue(coercion, raw, to: Bool.self) as? Bool
     }
 
     public func jcDecodeAliasString(aliases: [String], coercion: JCCoercion? = nil) -> String? {
         if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(String.self, forKey: k) }) { return v }
+        if coercion?.allowsStringified == true, let v = jcAliasStringified(String.self, aliases: aliases) { return v }
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         return jcCoercedValue(coercion, raw, to: String.self) as? String
     }
@@ -161,6 +175,27 @@ extension Decoder {
         }
     }
 
+    /// 字典特化：可选字典（`[String: Value]?`）
+    public func jcDecodeAlias<Value: Decodable>(_ type: Optional<[String: Value]>.Type, aliases: [String], coercion: JCCoercion? = nil) -> [String: Value]? {
+        jcFirstAlias(aliases) { c, k in
+            c.jcDecodeDictionaryValue([String: Value].self, forKey: k, coercion: coercion)?.value
+        }
+    }
+
+    /// 枚举特化：可选枚举（`E?`）
+    public func jcDecodeAlias<T>(_ type: Optional<T>.Type, aliases: [String], coercion: JCCoercion? = nil) -> T?
+        where T: RawRepresentable & Decodable, T.RawValue: Codable {
+
+        if let v = jcFirstAlias(aliases, { c, k in try? c.decodeIfPresent(T.self, forKey: k) }) {
+            return v
+        }
+        guard let rule = coercion else { return nil }
+        if rule.allowsStringified, let v: T = jcAliasStringified(T.self, aliases: aliases) { return v }
+        guard let raw = jcFirstAliasRaw(aliases) else { return nil }
+        guard let rv = rule.coerced(raw, to: T.RawValue.self) as? T.RawValue else { return nil }
+        return T(rawValue: rv)
+    }
+
     /// 别名 + 格式：先按格式转换，转不了再退回标准解码
     public func jcDecodeAliasFormatted<T: Decodable>(_ type: T.Type, format: JCFormat, aliases: [String]) -> T? {
         jcFirstAlias(aliases) { c, k in
@@ -181,6 +216,7 @@ extension Decoder {
 
         // ② 类型不匹配 -> 按规则转
         guard let rule = coercion else { return nil }
+        if rule.allowsStringified, let v: T = jcAliasStringified(T.self, aliases: aliases) { return v }
         guard let raw = jcFirstAliasRaw(aliases) else { return nil }
         guard let rv = rule.coerced(raw, to: T.RawValue.self) as? T.RawValue else { return nil }
         return T(rawValue: rv)

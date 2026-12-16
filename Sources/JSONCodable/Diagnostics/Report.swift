@@ -28,6 +28,8 @@ public struct FieldReport: CustomStringConvertible {
     public enum HandlingType: Sendable, Equatable {
         /// 原样取到
         case origin
+        /// 别名命中（标准 key 取不到，从 @JCAlias 的候选 key 取到）
+        case alias
         /// 强转来的（服务器给的是别的类型）
         case coerced(from: String)
         /// 用默认值兜底
@@ -65,7 +67,14 @@ public struct FieldReport: CustomStringConvertible {
     }
 
     /// 是否"没拿到原值"
-    public var isProblem: Bool { type != .origin }
+    public var isProblem: Bool {
+        switch type {
+        case .origin, .alias:
+            return false
+        case .coerced, .fallback:
+            return true
+        }
+    }
 
     /// 值的文本表示
     public var displayValue: String {
@@ -76,6 +85,8 @@ public struct FieldReport: CustomStringConvertible {
         switch type {
         case .origin:
             return "\(propertyName) = \(displayValue) （原样取到）"
+        case .alias:
+            return "\(propertyName) = \(displayValue) （别名命中）"
         case .coerced(let from):
             return "\(propertyName) = \(displayValue) （从 \(from) 强转）"
         case .fallback(let reason):
@@ -165,6 +176,7 @@ public final class ReportCollector {
     private func marker(_ report: FieldReport) -> String {
         switch report.type {
         case .origin: return "✅"
+        case .alias: return "🔗"
         case .coerced: return "🔧"
         case .fallback(.typeMismatch): return "❌"
         case .fallback: return "⚠️"
@@ -175,6 +187,8 @@ public final class ReportCollector {
         switch report.type {
         case .origin:
             return "原样取到"
+        case .alias:
+            return "别名命中"
         case .coerced(let from):
             return "从 \(from) 强转"
         case .fallback(let r):

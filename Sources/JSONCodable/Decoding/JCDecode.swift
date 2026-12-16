@@ -30,8 +30,12 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(Int.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -49,8 +53,12 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(Double.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -68,8 +76,12 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(Float.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -87,8 +99,12 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(Bool.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -106,8 +122,12 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(String.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -130,8 +150,13 @@ extension KeyedDecodingContainer {
                 return t
             }
         }
+        if let c = jcDecodeStringifiedIfAllowed(Int.self, forKey: key, coercion: coercion),
+           let t = T(exactly: c.value) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: c.sourceTypeName))
+            return t
+        }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -149,7 +174,7 @@ extension KeyedDecodingContainer {
             return v
         }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -160,7 +185,7 @@ extension KeyedDecodingContainer {
     public func jcDecodeAnyObject(forKey key: Key, default def: @autoclosure () -> [String: JCAny], alias: (() -> [String: JCAny]?)? = nil) -> [String: JCAny] {
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
             if let alias, let v = alias() {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
                 return v
             }
             let v = def()
@@ -171,7 +196,7 @@ extension KeyedDecodingContainer {
         // 严格匹配：值必须是对象
         guard unwrapped.isObjectLike else {
             if let alias, let v = alias() {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
                 return v
             }
             let v = def()
@@ -187,7 +212,7 @@ extension KeyedDecodingContainer {
     public func jcDecodeAnyArray(forKey key: Key, default def: @autoclosure () -> [JCAny], alias: (() -> [JCAny]?)? = nil) -> [JCAny] {
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
             if let alias, let v = alias() {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
                 return v
             }
             let v = def()
@@ -198,7 +223,7 @@ extension KeyedDecodingContainer {
         // 严格匹配：值必须是数组
         guard unwrapped.isArrayLike else {
             if let alias, let v = alias() {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
                 return v
             }
             let v = def()
@@ -218,7 +243,7 @@ extension KeyedDecodingContainer {
     public func jcDecodeFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, format: JCFormat, alias: (() -> T?)? = nil) -> T {
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
             if let alias, let v = alias() {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
                 return v
             }
             let v = def()
@@ -236,7 +261,7 @@ extension KeyedDecodingContainer {
             return v
         }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -276,7 +301,7 @@ extension KeyedDecodingContainer {
             }
         }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -295,7 +320,7 @@ extension KeyedDecodingContainer {
             return result.value
         }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -315,7 +340,7 @@ extension KeyedDecodingContainer {
             return result.value
         }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -335,7 +360,7 @@ extension KeyedDecodingContainer {
             return result.value
         }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
@@ -343,6 +368,25 @@ extension KeyedDecodingContainer {
         return v
     }
 
+}
+
+// MARK: - 统一入口：字典特化（可选字典）
+extension KeyedDecodingContainer {
+
+    /// 字典特化：可选字典（`[String: Value]?`）
+    public func jcDecodeValue<Value: Decodable>(_ type: Optional<[String: Value]>.Type, forKey key: Key, default def: @autoclosure () -> [String: Value]?, alias: (() -> [String: Value]?)? = nil, coercion: JCCoercion? = nil) -> [String: Value]? {
+        if let result = jcDecodeDictionaryValue([String: Value].self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: result.value, type: result.type)
+            return result.value
+        }
+        if let alias, let v = alias() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
+            return v
+        }
+        let v = def()
+        JCDecodeScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+        return v
+    }
 }
 
 // MARK: - 统一入口：RawRepresentable 特化（枚举）
@@ -358,7 +402,7 @@ extension KeyedDecodingContainer {
 
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
             if let alias, let v = alias() {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
                 return v
             }
             let v = def()
@@ -366,6 +410,11 @@ extension KeyedDecodingContainer {
             return v
         }
 
+        // 字符串化 JSON
+        if let rule = coercion, rule.allowsStringified, let c = jcDecodeStringified(T.self, forKey: key) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         // 转换：按规则把原始值转成 RawValue，再重建
         if let rule = coercion,
            let rv = rule.coerced(raw.storage, to: T.RawValue.self) as? T.RawValue,
@@ -374,11 +423,41 @@ extension KeyedDecodingContainer {
             return v
         }
         if let alias, let v = alias() {
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
             return v
         }
         let v = def()
         JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .fallback(jcEnumFallbackReason(T.self, raw: raw.storage)))
+        return v
+    }
+
+    /// 枚举特化：可选枚举（`E?`）
+    public func jcDecodeValue<T>(_ type: Optional<T>.Type, forKey key: Key, default def: @autoclosure () -> T?, alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) -> T?
+        where T: RawRepresentable & Decodable, T.RawValue: Codable {
+
+        if let v = try? decodeIfPresent(T.self, forKey: key) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        // 字符串化 JSON
+        if let rule = coercion, rule.allowsStringified, let c = jcDecodeStringified(T?.self, forKey: key) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
+        // 转换：按规则把原始值转成 RawValue，再重建
+        if let rule = coercion,
+           let raw = try? decodeIfPresent(JCAny.self, forKey: key),
+           let rv = rule.coerced(raw.storage, to: T.RawValue.self) as? T.RawValue,
+           let v = T(rawValue: rv) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        if let alias, let v = alias() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
+            return v
+        }
+        let v = def()
+        JCDecodeScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
         return v
     }
 }
@@ -414,6 +493,10 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(Int.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let v = alias?() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
@@ -430,6 +513,10 @@ extension KeyedDecodingContainer {
         if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: String.self) as? String {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
+        }
+        if let c = jcDecodeStringifiedIfAllowed(String.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
         }
         if let v = alias?() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
@@ -448,6 +535,10 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(Double.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let v = alias?() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
@@ -465,11 +556,43 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
+        if let c = jcDecodeStringifiedIfAllowed(Bool.self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
         if let v = alias?() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         throw jcRequiredError(forKey: key, expected: Bool.self)
+    }
+
+    /// 枚举的必填版本
+    public func jcDecodeRequired<T>(_ type: T.Type, forKey key: Key, alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) throws -> T
+        where T: RawRepresentable & Decodable, T.RawValue: Codable {
+
+        if let v = try? decodeIfPresent(T.self, forKey: key) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        // 字符串化 JSON
+        if let rule = coercion, rule.allowsStringified, let c = jcDecodeStringified(T.self, forKey: key) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+            return c.value
+        }
+        // 转换：按规则把原始值转成 RawValue，再重建
+        if let rule = coercion,
+           let raw = try? decodeIfPresent(JCAny.self, forKey: key),
+           let rv = rule.coerced(raw.storage, to: T.RawValue.self) as? T.RawValue,
+           let v = T(rawValue: rv) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .alias)
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: type)
     }
 
     /// 泛型必填版本（嵌套模型 / 集合等）
@@ -521,6 +644,11 @@ extension KeyedDecodingContainer {
                 JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: raw.typeName))
                 return t
             }
+        }
+        if let c = jcDecodeStringifiedIfAllowed(Int.self, forKey: key, coercion: coercion),
+           let t = T(exactly: c.value) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: c.sourceTypeName))
+            return t
         }
         if let v = alias?() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)

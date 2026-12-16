@@ -10,6 +10,17 @@
 
 import Foundation
 
+// MARK: - 字符串化 JSON（受规则控制）
+
+extension KeyedDecodingContainer {
+
+    /// 规则允许时，尝试把值当「字符串化的 JSON」再解一次
+    func jcDecodeStringifiedIfAllowed<T: Decodable>(_ type: T.Type, forKey key: Key, coercion: JCCoercion?) -> JCStringCoercion<T>? {
+        guard let rule = coercion, rule.allowsStringified else { return nil }
+        return jcDecodeStringified(type, forKey: key)
+    }
+}
+
 // MARK: - 逐个解集合元素
 extension KeyedDecodingContainer {
 

@@ -37,6 +37,9 @@ final class JCDecodeContext {
         d.dataDecodingStrategy = source.dataDecodingStrategy
         d.nonConformingFloatDecodingStrategy = source.nonConformingFloatDecodingStrategy
         d.userInfo = source.userInfo
+        if #available(macOS 12.0, iOS 15.0, tvOS 15.0, watchOS 8.0, *) {
+            d.allowsJSON5 = source.allowsJSON5
+        }
         cachedStringifiedDecoder = d
         return d
     }

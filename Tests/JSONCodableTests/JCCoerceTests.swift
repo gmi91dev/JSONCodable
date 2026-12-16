@@ -164,3 +164,121 @@ struct StrictRequiredModel: Codable {
         try JSONDecoder().decode(StrictRequiredModel.self, from: Data(#"{"id":123}"#.utf8))
     }
 }
+
+// ============================================================================
+// 可选标量
+// ============================================================================
+
+@JCCodable
+struct OptionalScalarModel: Codable {
+    @JCCoerce(.scalar)
+    var age: Int?
+    @JCCoerce(.scalar)
+    var name: String?
+    @JCCoerce(.scalar)
+    var flag: Bool?
+}
+
+@Test func 可选标量也按规则强转() throws {
+    let m = try JSONDecoder().decode(OptionalScalarModel.self, from: Data(#"{"age":"18","name":5,"flag":"true"}"#.utf8))
+    #expect(m.age == 18)
+    #expect(m.name == "5")
+    #expect(m.flag == true)
+}
+
+@Test func 可选标量转不了是nil() throws {
+    let m = try JSONDecoder().decode(OptionalScalarModel.self, from: Data(#"{"age":"abc"}"#.utf8))
+    #expect(m.age == nil)
+}
+
+// ============================================================================
+// 枚举：可选 / 必填 / 字符串化
+// ============================================================================
+
+enum EnumLevel: Int, Codable { case low = 1, high = 2 }
+
+@JCCodable
+struct OptEnumModel: Codable {
+    @JCCoerce(.scalar) var level: EnumLevel?
+}
+
+@JCCodable
+struct RequiredEnumModel: Codable {
+    @JCCoerce(.scalar) var level: EnumLevel
+}
+
+@JCCodable
+struct StringifiedEnumModel: Codable {
+    @JCCoerce(.stringifiedJSON) var level: EnumLevel = .low
+}
+
+@JCCodable
+struct OptStringifiedEnumModel: Codable {
+    @JCCoerce(.stringifiedJSON) var level: EnumLevel?
+}
+
+@Test func 可选枚举也按规则重建() throws {
+    let m = try JSONDecoder().decode(OptEnumModel.self, from: Data(#"{"level":"2"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+@Test func 必填枚举也按规则重建() throws {
+    let m = try JSONDecoder().decode(RequiredEnumModel.self, from: Data(#"{"level":"2"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+@Test func 枚举也能字符串化二次解析() throws {
+    let m = try JSONDecoder().decode(StringifiedEnumModel.self, from: Data(#"{"level":"2"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+@Test func 可选枚举也能字符串化二次解析() throws {
+    let m = try JSONDecoder().decode(OptStringifiedEnumModel.self, from: Data(#"{"level":"2"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+// ============================================================================
+// .stringifiedJSON：标量 / 必填 / 别名
+// ============================================================================
+
+@JCCodable
+struct StringifiedScalarModel: Codable {
+    @JCCoerce(.stringifiedJSON) var age: Int = 0
+}
+
+@JCCodable
+struct StringifiedRequiredScalarModel: Codable {
+    @JCCoerce(.stringifiedJSON) var age: Int
+}
+
+@JCCodable
+struct StringifiedAliasScalarModel: Codable {
+    @JCAlias("a")
+    @JCCoerce(.stringifiedJSON) var age: Int = 0
+}
+
+@JCCodable
+struct StringifiedAliasEnumModel: Codable {
+    @JCAlias("v")
+    @JCCoerce(.stringifiedJSON) var level: EnumLevel = .low
+}
+
+@Test func 标量也能字符串化二次解析() throws {
+    let m = try JSONDecoder().decode(StringifiedScalarModel.self, from: Data(#"{"age":"18"}"#.utf8))
+    #expect(m.age == 18)
+}
+
+@Test func 必填标量也能字符串化二次解析() throws {
+    let m = try JSONDecoder().decode(StringifiedRequiredScalarModel.self, from: Data(#"{"age":"18"}"#.utf8))
+    #expect(m.age == 18)
+}
+
+@Test func 标量别名也能字符串化二次解析() throws {
+    let m = try JSONDecoder().decode(StringifiedAliasScalarModel.self, from: Data(#"{"a":"18"}"#.utf8))
+    #expect(m.age == 18)
+}
+
+@Test func 枚举别名也能字符串化二次解析() throws {
+    let m = try JSONDecoder().decode(StringifiedAliasEnumModel.self, from: Data(#"{"v":"2"}"#.utf8))
+    #expect(m.level == .high)
+}

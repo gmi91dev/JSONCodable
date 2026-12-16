@@ -39,8 +39,9 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 | **任意 JSON** | `JCAny` —— 精确区分 int / double / bool，避开 `NSNumber` 污染 |
 | **解码报告** | 一次解码后拿到「每个字段拿到了什么值、怎么处理的」，排版好的文本直接打印 |
 | **双向转换** | 解码与编码对称，格式化与转换器两个方向都生效 |
-| **嵌套路径提取** | `User.decode(atPath: "data.user", from: data)` |
-| **字符串化 JSON** | 顶层字符串用 `decode(_:fromJSONStringData:)` / `decode(_:fromJSONString:)`，策略不丢；字段级二次解析需 `@JCCoerce(.stringifiedJSON)` |
+| **嵌套路径提取** | `JCDecoder().decode(User.self, atPath: "data.user", from: data)` |
+| **统一入口** | `JCDecoder` —— decoder + 收集器 + 路径 收在一处；不对 `JSONDecoder` 做扩展 |
+| **字符串化 JSON** | 顶层是字符串时自动展开一层；字段级二次解析需 `@JCCoerce(.stringifiedJSON)` |
 | **性能** | 干净数据与原生 `Codable` 基本持平 |
 
 ---
@@ -174,7 +175,7 @@ data.stringValue / data.intValue / data.boolValue / data.arrayValue / data.objec
 ### 嵌套路径
 
 ```swift
-let user = User.decode(atPath: "data.user", from: data)
+let user = try JCDecoder().decode(User.self, atPath: "data.user", from: data)
 ```
 
 ### 解码报告
