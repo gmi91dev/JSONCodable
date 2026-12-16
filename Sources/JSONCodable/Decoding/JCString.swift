@@ -5,7 +5,7 @@
 //  Created by gmi91 on 2026/12/16.
 //
 // ============================================================================
-// 字符串输入的解码入口（fromString / jsonString）
+// 字符串输入的解码入口（jsonText / jsonString）
 //
 // 包含字符串化 JSON 的二次解析：值是字符串、里面装着真正的 JSON 时，
 // 取出来再用同一个 decoder 解一次。
@@ -17,29 +17,24 @@ import Foundation
 
 extension JSONDecoder {
 
-    /// 从「顶层是 JSON 字符串」的响应里解码
+    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
     ///
-    /// 顶层必须是 JSON 字符串：展开一层，再用同一个 decoder 解一次
-    /// （调用方的解码策略原样保留）。顶层不是字符串时抛 `DecodingError.typeMismatch`。
+    /// - Parameter jsonString: JSON 字符串的文本
+    public func decode<T: Decodable>(_ type: T.Type, fromJSONString jsonString: String) throws -> T {
+        try decode(type, fromJSONStringData: Data(jsonString.utf8))
+    }
+
+    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
     ///
-    /// - Parameter data: 响应体
-    public func decode<T: Decodable>(_ type: T.Type, fromString data: Data) throws -> T {
+    /// - Parameter jsonStringData: JSON 字符串的 Data
+    public func decode<T: Decodable>(_ type: T.Type, fromJSONStringData jsonStringData: Data) throws -> T {
         try JCDecodeScope.with(self, collector: nil) {
             // 顶层必须是字符串 —— 不是的话把真实的 typeMismatch 抛给调用方
-            let text = try decode(String.self, from: data)
+            let text = try decode(String.self, from: jsonStringData)
             return try decode(type, from: Data(text.utf8))
         }
     }
-
-    /// 从「顶层是 JSON 字符串」的文本里解码
-    ///
-    /// 与 `decode(_:fromString:)`（Data 版）语义一致：顶层必须是 JSON 字符串，
-    /// 不是的话抛 `DecodingError.typeMismatch`。
-    ///
-    /// - Parameter string: JSON 文本
-    public func decode<T: Decodable>(_ type: T.Type, fromString string: String) throws -> T {
-        try decode(type, fromString: Data(string.utf8))
-    }
+    
 }
 
 // MARK: - Decodable：从字符串解码的便捷方法
@@ -47,30 +42,32 @@ extension JSONDecoder {
 extension Decodable {
 
     /// 从 JSON 文本解码
-    public static func decode(from jsonString: String, using decoder: JSONDecoder = .init()) -> Self? {
-        guard let data = jsonString.data(using: .utf8) else { return nil }
+    ///
+    /// - Parameter jsonText: JSON 文本
+    public static func decode(from jsonText: String, using decoder: JSONDecoder = .init()) -> Self? {
+        guard let data = jsonText.data(using: .utf8) else { return nil }
         return decode(from: data, using: decoder)
     }
 
-    /// 从「顶层是 JSON 字符串」的响应里解码
+    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
     ///
-    /// 失败返回 `nil`。
-    public static func decode(fromString data: Data, using decoder: JSONDecoder = .init()) -> Self? {
-        try? decoder.decode(Self.self, fromString: data)
+    /// - Parameter jsonString: JSON 字符串的文本
+    public static func decode(fromJSONString jsonString: String, using decoder: JSONDecoder = .init()) -> Self? {
+        try? decoder.decode(Self.self, fromJSONString: jsonString)
     }
 
-    /// 从「顶层是 JSON 字符串」的文本里解码
+    /// 从 JSON 字符串解码（顶层是 JSON 字符串）
     ///
-    /// 失败返回 `nil`。
-    public static func decode(fromString string: String, using decoder: JSONDecoder = .init()) -> Self? {
-        try? decoder.decode(Self.self, fromString: string)
+    /// - Parameter jsonStringData: JSON 字符串的 Data
+    public static func decode(fromJSONStringData jsonStringData: Data, using decoder: JSONDecoder = .init()) -> Self? {
+        try? decoder.decode(Self.self, fromJSONStringData: jsonStringData)
     }
 
     /// 按路径取子树解码（JSON 文本以 String 给出）
     ///
-    /// 失败返回 `nil`。
-    public static func decode(atPath path: String, from jsonString: String, using decoder: JSONDecoder = .init(), collector: ReportCollector? = nil) -> Self? {
-        guard let data = jsonString.data(using: .utf8) else { return nil }
+    /// - Parameter jsonText: JSON 文本
+    public static func decode(atPath path: String, from jsonText: String, using decoder: JSONDecoder = .init(), collector: ReportCollector? = nil) -> Self? {
+        guard let data = jsonText.data(using: .utf8) else { return nil }
         return decode(atPath: path, from: data, using: decoder, collector: collector)
     }
 }

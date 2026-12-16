@@ -17,17 +17,20 @@ struct ShapeAddress: Codable {
 @JCCodable
 struct ShapePerson: Codable {
     var name: String = ""
+    @JCCoerce(.stringifiedJSON)
     var address: ShapeAddress = ShapeAddress()
 }
 
 @JCCodable
 struct ShapeRequired: Codable {
+    @JCCoerce(.stringifiedJSON)
     var address: ShapeAddress
 }
 
 @JCCodable
 struct ShapeAlias: Codable {
     @JCAlias("addr")
+    @JCCoerce(.stringifiedJSON)
     var address: ShapeAddress = ShapeAddress()
 }
 
@@ -94,6 +97,7 @@ struct ShapeAlias: Codable {
 @JCCodable
 struct AtPathPerson: Codable {
     var name: String = ""
+    @JCCoerce(.scalar)
     var age: Int = 0
 }
 
@@ -153,6 +157,7 @@ struct ShapeHouse: Codable {
 
 @JCCodable
 struct ShapeEstate: Codable {
+    @JCCoerce(.stringifiedJSON)
     var houses: [ShapeHouse] = []
 }
 
@@ -164,6 +169,7 @@ struct ShapeEstateRequired: Codable {
 @JCCodable
 struct ShapeEstateAlias: Codable {
     @JCAlias("list")
+    @JCCoerce(.stringifiedJSON)
     var houses: [ShapeHouse] = []
 }
 

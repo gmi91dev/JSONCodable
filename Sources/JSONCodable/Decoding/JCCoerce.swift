@@ -1,5 +1,5 @@
 //
-//  JCCoerce.swift
+//  JCScalarCoerce.swift
 //  JSONCodable
 //
 //  Created by gmi91 on 2026/12/14.
@@ -11,7 +11,7 @@
 import Foundation
 
 /// 类型强转
-enum JCCoerce {
+enum JCScalarCoerce {
     
     // JSON 值 -> Int
     static func toInt(_ v: JCValue) -> Int? {

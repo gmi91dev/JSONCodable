@@ -16,5 +16,6 @@ struct JCCodablePlugin: CompilerPlugin {
         JCFormatMacro.self,
         JCIgnoredMacro.self,
         JCAliasMacro.self,
+        JCCoerceMacro.self,
     ]
 }

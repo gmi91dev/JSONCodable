@@ -8,9 +8,13 @@ import Testing
 
 @JCCodable
 struct CoerceModel: Codable {
+    @JCCoerce(.scalar)
     var int: Int = 0
+    @JCCoerce(.scalar)
     var double: Double = 0
+    @JCCoerce(.scalar)
     var bool: Bool = false
+    @JCCoerce(.scalar)
     var string: String = ""
 }
 
@@ -64,8 +68,11 @@ struct WorkState: RawRepresentable, Codable {
 @JCCodable
 struct EnumModel: Codable {
     var gender: Gender = .unknown
+    @JCCoerce(.scalar)
     var status: Status = .pending
+    @JCCoerce(.scalar)
     var grade: Grade = .two
+    @JCCoerce(.scalar)
     var workState: WorkState = .nowork
 }
 
@@ -99,4 +106,61 @@ struct EnumModel: Codable {
 @Test func RawRepresentable结构体收到原始值() throws {
     let m = try JSONDecoder().decode(EnumModel.self, from: Data("{\"workState\":-1}".utf8))
     #expect(m.workState.rawValue == "-1")
+}
+
+// ============================================================================
+// 强转是扩展功能：默认关闭，@JCCoerce 开启
+// ============================================================================
+
+@JCCodable
+struct StrictModel: Codable {
+    var int: Int = 0
+    var string: String = ""
+}
+
+@Test func 默认不强转_类型不符用初始值() throws {
+    let m = try JSONDecoder().decode(StrictModel.self, from: Data(#"{"int":"18","string":123}"#.utf8))
+    #expect(m.int == 0)
+    #expect(m.string == "")
+}
+
+@Test func 标了JCCoerce才强转() throws {
+    let m = try JSONDecoder().decode(CoerceModel.self, from: Data(#"{"int":"18"}"#.utf8))
+    #expect(m.int == 18)
+}
+
+/// 自定义规则：去掉 "#" 再按数字解析
+struct StripHashRule: JCCoercionRule {
+    func coerce(_ value: JCAny, to type: Any.Type) -> Any? {
+        guard let s = value.stringValue else { return nil }
+        let cleaned = s.replacingOccurrences(of: "#", with: "")
+        return Int(cleaned) ?? Double(cleaned)
+    }
+}
+
+@JCCodable
+struct CustomRuleModel: Codable {
+    @JCCoerce(.custom(StripHashRule()))
+    var code: Int = 0
+}
+
+@Test func 自定义规则怎么转由用户定() throws {
+    let m = try JSONDecoder().decode(CustomRuleModel.self, from: Data(#"{"code":"1#8"}"#.utf8))
+    #expect(m.code == 18)
+}
+
+@Test func 自定义规则转不了用初始值() throws {
+    let m = try JSONDecoder().decode(CustomRuleModel.self, from: Data(#"{"code":"abc"}"#.utf8))
+    #expect(m.code == 0)
+}
+
+@JCCodable
+struct StrictRequiredModel: Codable {
+    var id: String
+}
+
+@Test func 默认不强转_必填字段类型不符抛错() {
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(StrictRequiredModel.self, from: Data(#"{"id":123}"#.utf8))
+    }
 }

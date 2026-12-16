@@ -105,18 +105,19 @@ Swift 自带的 Codable 合成会忽略属性初始值；`@JCCodable` 把初始�
 | key 存在、类型匹配 | 正常取值 |
 | key 缺失 | 用属性初始值（无初始值 → 抛错） |
 | 值为 `null` | 用属性初始值 |
-| 类型不符 | 自动强转（见下节） |
+| 类型不符 | **默认不强转**：用属性初始值（无初始值 → 抛错）；要强转就标 `@JCCoerce(.scalar)` |
 | 非法枚举值 | 用属性初始值 |
 | 子模型整体类型不符 | 子模型降级，父模型不丢 |
-| 值是「字符串化的 JSON」 | 二次解析 |
+| 值是「字符串化的 JSON」 | 标了 `@JCCoerce(.stringifiedJSON)` 才二次解析 |
 
 ### 字符串化 JSON 的二次解析
 
-值是「字符串化的 JSON」时（`{"address": "{\"city\": \"上海\"}"}`），库会二次解析后再解：
+值是「字符串化的 JSON」时（`{"address": "{\"city\": \"上海\"}"}`），标了 `@JCCoerce(.stringifiedJSON)` 的属性会二次解析后再解：
 
 ```swift
 @JCCodable
 struct Person: Codable {
+    @JCCoerce(.stringifiedJSON)
     var address: Address = Address()
 }
 // {"address": "{\"city\": \"上海\", \"zip\": \"200000\"}"} -> address.city == "上海"
@@ -152,14 +153,32 @@ Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来
 | 元素解不出来时 | 兜底 |
 |---|---|
 | 元素是模型 | 模型自己的容错（字段缺失用初始值） |
-| 元素类型漂移（`5` -> `"5"`、`"18"` -> `18`） | 强转成元素类型 |
-| 元素是枚举且原始值类型不对（`"1"` -> `.alipay`） | 按原始值重建 |
+| 元素类型漂移（`5` -> `"5"`、`"18"` -> `18`） | **不做强转**，跳过这个元素 |
+| 元素是枚举且原始值类型不对（`"1"` -> `.alipay`） | **不做强转**，跳过这个元素 |
 | 都不行 | **跳过这个元素**，其余照常拿 |
 
 > ⚠️ 集合**全部**元素都解不出来时，整个集合降级为空集合（必填字段则抛错）。
+> 可选集合 `[T]?` 同样逐个解；缺失 / null 仍是 `nil`。
 
 集合元素同样能拿到调用方的解码策略 —— 元素是用用户那个 decoder 实例解的，
 `keyDecodingStrategy`、`dateDecodingStrategy` 都在。
+
+### 字典元素逐个解
+
+`[String: T]` 也是逐个值解：
+
+```json
+{"map": {"a": 1, "b": "2", "c": "xx"}}
+// -> ["a": 1, "b": 2] —— "c" 解不出来，跳过
+```
+
+| 情况 | 行为 |
+|---|---|
+| 值类型漂移 | 强转 |
+| 值是枚举、原始值类型不对 | 按原始值重建 |
+| 单个值解不出来 | **跳过这一项** |
+| 全部解不出来 | 整个字典降级为空（必填抛错） |
+| 值是字符串化的 JSON | 二次解析 |
 
 ### 字符串化 JSON
 
@@ -172,14 +191,14 @@ Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来
 
 ```swift
 // 顶层是 JSON 字符串（响应体是 Data）
-let page = try JSONDecoder().decode(Page.self, fromString: data)
+let page = try JSONDecoder().decode(Page.self, fromJSONStringData: data)
 
 // 响应体是 String 也行
-let page = try JSONDecoder().decode(Page.self, fromString: text)
+let page = try JSONDecoder().decode(Page.self, fromJSONString: text)
 
 // 便捷写法
-let page = Page.decode(fromString: data)
-let page = Page.decode(fromString: text)
+let page = Page.decode(fromJSONStringData: data)
+let page = Page.decode(fromJSONString: text)
 ```
 
 > ⚠️ 顶层必须是 JSON 字符串。不是的话抛 `DecodingError.typeMismatch` ——
@@ -193,7 +212,7 @@ decoder.keyDecodingStrategy = .convertFromSnakeCase
 decoder.dateDecodingStrategy = .iso8601
 
 // 字符串化 + snake_case + ISO8601 日期
-let page = try decoder.decode(Page.self, fromString: data)
+let page = try decoder.decode(Page.self, fromJSONStringData: data)
 ```
 
 > ⚠️ 日期字段如果是字符串，**推荐用 `@JCFormat`**（比如 `@JCFormat(.iso8601)`）：
@@ -203,15 +222,61 @@ let page = try decoder.decode(Page.self, fromString: data)
 
 ## 类型强转
 
+**默认不强转。** 类型不符就是类型不符：用属性初始值，必填字段抛错。
+要在某个属性上强转，标 `@JCCoerce`，**规则必传**：
+
+```swift
+@JCCodable
+struct Person: Codable {
+    @JCCoerce(.scalar)
+    var age: Int = 0        // "18" -> 18
+}
+```
+
+库预写的规则：
+
+| 规则 | 做什么 |
+|---|---|
+| `.scalar` | 标量互转（见下表） |
+| `.stringifiedJSON` | 值是「字符串化的 JSON」时二次解析 |
+| `.scalarAndStringifiedJSON` | 两样都要 |
+
+`.scalar` 能转的：
+
 | 源 → 目标 | 支持 |
 |---|---|
 | `String` → `Int` / `Double` / `Bool` | ✅ |
 | `Int` ↔ `Double` | ✅ |
 | `Bool` → `Int` | ✅ |
 | 数字 → `String` | ✅ |
-| 枚举原始值的类型不匹配 | ✅（`"1"` → `Int` 枚举，`1` → `String` 枚举） |
+| 枚举原始值的类型不匹配 | ✅（`"1"` → `Int` 枚举，`1` → `String` 枚举，`"2.0"` → `Double` / `Float` 枚举） |
 
 强转失败 → 用属性初始值。
+
+### 自己定规则
+
+`@JCCoerce(.custom(规则))` 用自己的规则 —— 怎么转由你决定：
+
+```swift
+/// 去掉 "#" 再按数字解析
+struct StripHashRule: JCCoercionRule {
+    func coerce(_ value: JCAny, to type: Any.Type) -> Any? {
+        guard let s = value.stringValue else { return nil }
+        let cleaned = s.replacingOccurrences(of: "#", with: "")
+        return Int(cleaned) ?? Double(cleaned)
+    }
+}
+
+@JCCodable
+struct Order: Codable {
+    @JCCoerce(.custom(StripHashRule()))
+    var code: Int = 0        // "1#8" -> 18
+}
+```
+
+规则只在这个属性上生效；转不了（返回 `nil`）→ 用属性初始值。
+
+> 集合**不做**强转：元素类型对不上就跳过那个元素（见下节）。
 
 ---
 

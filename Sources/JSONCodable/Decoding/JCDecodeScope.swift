@@ -17,18 +17,28 @@ final class JCDecodeContext {
     let collector: ReportCollector?
     /// 嵌套模型名（栈）
     var modelStack: [String] = []
-    /// 字符串化 JSON 二次解析用的 decoder（按源 decoder 的策略配出来）
-    let stringifiedDecoder: JSONDecoder
+
+    /// 源 decoder —— 字符串化 JSON 二次解析时要沿用它的策略
+    private let source: JSONDecoder
+    /// 二次解析用的 decoder（用到时才建）
+    private var cachedStringifiedDecoder: JSONDecoder?
 
     init(collector: ReportCollector?, source: JSONDecoder) {
+        self.collector = collector
+        self.source = source
+    }
+
+    /// 字符串化 JSON 二次解析用的 decoder（按源 decoder 的策略配出来）
+    var stringifiedDecoder: JSONDecoder {
+        if let cachedStringifiedDecoder { return cachedStringifiedDecoder }
         let d = JSONDecoder()
         d.dateDecodingStrategy = source.dateDecodingStrategy
         d.keyDecodingStrategy = source.keyDecodingStrategy
         d.dataDecodingStrategy = source.dataDecodingStrategy
         d.nonConformingFloatDecodingStrategy = source.nonConformingFloatDecodingStrategy
         d.userInfo = source.userInfo
-        self.stringifiedDecoder = d
-        self.collector = collector
+        cachedStringifiedDecoder = d
+        return d
     }
 }
 

@@ -27,11 +27,13 @@ struct StrPlain: Codable {
 
 @JCCodable
 struct StrPage: Codable {
+    @JCCoerce(.stringifiedJSON)
     var orders: [StrOrder] = []
 }
 
 @JCCodable
 struct StrPlainPage: Codable {
+    @JCCoerce(.stringifiedJSON)
     var orders: [StrPlain] = []
 }
 
@@ -52,7 +54,7 @@ private func configuredDecoder() -> JSONDecoder {
 @Test func 顶层字符串化能解出来() throws {
     // 原生 decode(_:from:) 遇到这种会直接 typeMismatch
     let data = #""{\"orders\":[{\"id\":\"A\",\"amount\":99.5}]}""#.data(using: .utf8)!
-    let page = try configuredDecoder().decode(StrPage.self, fromString: data)
+    let page = try configuredDecoder().decode(StrPage.self, fromJSONStringData: data)
     #expect(page.orders.count == 1)
     #expect(page.orders.first?.id == "A")
     #expect(page.orders.first?.amount == 99.5)
@@ -62,7 +64,7 @@ private func configuredDecoder() -> JSONDecoder {
     // 方法签名要求字符串 —— 不是字符串就抛真实的 typeMismatch，不做兼容
     let data = #"{"orders":[{"id":"A"}]}"#.data(using: .utf8)!
     let error = #expect(throws: DecodingError.self) {
-        try configuredDecoder().decode(StrPage.self, fromString: data)
+        try configuredDecoder().decode(StrPage.self, fromJSONStringData: data)
     }
     guard let error, case .typeMismatch = error else {
         Issue.record("期望 typeMismatch，实际 \(String(describing: error))")
@@ -72,27 +74,27 @@ private func configuredDecoder() -> JSONDecoder {
 
 @Test func 顶层字符串化保留日期策略() throws {
     let data = #""{\"id\":\"A\",\"createdAt\":\"2026-01-01T00:00:00Z\"}""#.data(using: .utf8)!
-    let o = try configuredDecoder().decode(StrPlain.self, fromString: data)
+    let o = try configuredDecoder().decode(StrPlain.self, fromJSONStringData: data)
     #expect(o.createdAt == isoDate)
 }
 
 @Test func 顶层字符串化保留key策略() throws {
     // key 是 snake_case，靠 decoder 的 keyDecodingStrategy 转换
     let data = #""{\"id\":\"A\",\"created_at\":\"2026-01-01T00:00:00Z\"}""#.data(using: .utf8)!
-    let o = try configuredDecoder().decode(StrPlain.self, fromString: data)
+    let o = try configuredDecoder().decode(StrPlain.self, fromJSONStringData: data)
     #expect(o.createdAt == isoDate)
 }
 
-@Test func Decodable的fromString便捷方法() throws {
+@Test func Decodable的fromJSONString便捷方法() throws {
     let data = #""{\"id\":\"A\",\"created_at\":\"2026-01-01T00:00:00Z\"}""#.data(using: .utf8)!
-    let o = StrPlain.decode(fromString: data, using: configuredDecoder())
+    let o = StrPlain.decode(fromJSONStringData: data, using: configuredDecoder())
     #expect(o?.createdAt == isoDate)
 }
 
 @Test func String文本_带引号_能解() throws {
     // 顶层是字符串（文本带引号）
     let text = #""{\"orders\":[{\"id\":\"A\"}]}""#
-    let page = try configuredDecoder().decode(StrPage.self, fromString: text)
+    let page = try configuredDecoder().decode(StrPage.self, fromJSONString: text)
     #expect(page.orders.count == 1)
     #expect(page.orders.first?.id == "A")
 }
@@ -100,7 +102,7 @@ private func configuredDecoder() -> JSONDecoder {
 @Test func String文本_普通JSON_抛错() throws {
     let text = #"{"orders":[{"id":"A"}]}"#
     let error = #expect(throws: DecodingError.self) {
-        try configuredDecoder().decode(StrPage.self, fromString: text)
+        try configuredDecoder().decode(StrPage.self, fromJSONString: text)
     }
     guard let error, case .typeMismatch = error else {
         Issue.record("期望 typeMismatch，实际 \(String(describing: error))")
@@ -108,9 +110,9 @@ private func configuredDecoder() -> JSONDecoder {
     }
 }
 
-@Test func Decodable的fromString字符串便捷方法() throws {
+@Test func Decodable的fromJSONString字符串便捷方法() throws {
     let text = #""{\"id\":\"A\",\"created_at\":\"2026-01-01T00:00:00Z\"}""#
-    let o = StrPlain.decode(fromString: text, using: configuredDecoder())
+    let o = StrPlain.decode(fromJSONString: text, using: configuredDecoder())
     #expect(o?.createdAt == isoDate)
 }
 
@@ -162,7 +164,7 @@ private func configuredDecoder() -> JSONDecoder {
     // 顶层是字符串，里面套的字段也是字符串
     let inner = #"{"orders":"[{\"id\":\"A\",\"created_at\":\"2026-01-01T00:00:00Z\"}]"}"#
     let data = try JSONEncoder().encode(inner)
-    let page = try configuredDecoder().decode(StrPlainPage.self, fromString: data)
+    let page = try configuredDecoder().decode(StrPlainPage.self, fromJSONStringData: data)
     #expect(page.orders.count == 1)
     #expect(page.orders.first?.createdAt == isoDate)
 }

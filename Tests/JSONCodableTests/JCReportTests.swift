@@ -9,6 +9,7 @@ import Testing
 @JCCodable
 struct ReportModel: Codable {
     var name: String = ""
+    @JCCoerce(.scalar)
     var age: Int = 0
     var email: String = ""
     var gender: ReportGender = .unknown
@@ -27,6 +28,7 @@ struct ReportOuter: Codable {
 
 @JCCodable
 struct ReportInner: Codable {
+    @JCCoerce(.scalar)
     var zip: String = ""
 }
 
@@ -125,6 +127,7 @@ enum AliasPayChannel: Int, Codable {
 @JCCodable
 struct AliasEnumModel: Codable {
     @JCAlias("pay_type")
+    @JCCoerce(.scalar)
     var payChannel: AliasPayChannel = .none
 }
 

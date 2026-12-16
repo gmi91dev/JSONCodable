@@ -30,6 +30,15 @@ public struct JCAliasMacro: PeerMacro {
     
 }
 
+public struct JCCoerceMacro: PeerMacro {
+    
+    public static func expansion(of node: AttributeSyntax, providingPeersOf declaration: some DeclSyntaxProtocol, in context: some MacroExpansionContext
+    ) throws -> [DeclSyntax] {
+        []
+    }
+    
+}
+
 public struct JCIgnoredMacro: PeerMacro {
     
     public static func expansion(of node: AttributeSyntax, providingPeersOf declaration: some DeclSyntaxProtocol, in context: some MacroExpansionContext

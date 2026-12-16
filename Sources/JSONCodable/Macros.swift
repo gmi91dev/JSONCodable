@@ -19,6 +19,26 @@ public macro JCCodable() = #externalMacro(module: "JSONCodableMacros", type: "JC
 @attached(peer)
 public macro JCFormat(_ format: JCFormat) = #externalMacro(module: "JSONCodableMacros", type: "JCFormatMacro")
 
+/// 标记属性参与类型强转。
+///
+/// 默认**不**强转：类型不符按类型不符处理（用属性初始值 / 必填抛错）。
+/// 标了这个注解才转，**规则必传**：
+///
+/// ```swift
+/// @JCCoerce(.scalar)            // 标量互转："18" -> 18、5 -> "5" …
+/// var age: Int = 0
+///
+/// @JCCoerce(.stringifiedJSON)   // 字符串化 JSON 二次解析
+/// var address: Address = Address()
+///
+/// @JCCoerce(.custom(MyRule()))  // 自己的规则
+/// var score: Double = 0
+/// ```
+///
+/// - **空展开**，处理在 `@JCCodable` 里；必须配合 `@JCCodable` 使用
+@attached(peer)
+public macro JCCoerce(_ rule: JCCoercion) = #externalMacro(module: "JSONCodableMacros", type: "JCCoerceMacro")
+
 /// 声明属性不参与编解码。**空展开**，处理在 `@JCCodable` 里。
 /// - 必须配合 `@JCCodable` 使用。
 @attached(peer)

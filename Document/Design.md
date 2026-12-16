@@ -351,7 +351,7 @@ public struct JCAny: Decodable, Encodable, Equatable, Hashable, Sendable {
 // ===== 输入侧便捷方法 =====
 extension Decodable {
     static func decode(from data: Data, using decoder: JSONDecoder = .init()) -> Self?
-    static func decode(from jsonString: String, using decoder: JSONDecoder = .init()) -> Self?
+    static func decode(from jsonText: String, using decoder: JSONDecoder = .init()) -> Self?
     /// 从深层路径取子树解码，"data.user" / "data.list"
     static func decode(atPath path: String, from data: Data,
                        using decoder: JSONDecoder = .init()) -> Self?
@@ -433,6 +433,7 @@ extension Person {
 | `static` / `class` 属性 | 跳过 |
 | **`@JCIgnored` 标注** | **跳过**（编解码都不参与，且**不要求类型是 Codable**） |
 | **`@JCAlias` 标注** | 参与；标准名取不到再试别名（编码只用标准名） |
+| **`@JCCoerce` 标注** | 参与；**默认不强转**，标了才转（规则必传，可自定义） |
 | **`lazy var`** | **跳过**（无法在 `init` 赋值；读取需 mutating 访问） |
 | 计算属性 | 跳过 |
 | `let x: T`（无初始值） | 跳过（不可赋值） |
@@ -717,7 +718,7 @@ response.extra.mapValues(\.rawValue)
 | 2 | 值为 `null` | 用属性默认值 | helper | 全部属性 |
 | 3 | 目标是对象，实际是数组 | **不强转** —— 用属性默认值 | — | 全部属性 |
 | 4 | 目标是数组，实际是单个值 | **不强转** —— 用属性默认值 | — | 全部属性 |
-| 5 | **值是"字符串化的 JSON"** | **二次解析** | `JCValue.unwrapped` / `JCString` | `JCAny` 字段 + 模型 / 集合类型属性 |
+| 5 | **值是"字符串化的 JSON"** | **二次解析**（需 `@JCCoerce(.stringifiedJSON)`） | `JCValue.unwrapped` / `JCString` | 标了 `@JCCoerce(.stringifiedJSON)` 的属性 |
 | 6 | 目标是 `JCAny` | 原样接收任何类型 | — | `JCAny` 字段 |
 | 7 | 数字的 Int/Double 区分 | 内部精确区分；`rawValue` 优先给 `Int` | `JCValue` | `JCAny` 字段 |
 
@@ -734,6 +735,11 @@ response.extra.mapValues(\.rawValue)
 初值是用户选择的兜底行为，也就是库最终的选择。
 `JCAny.arrayValue` / `objectValue` 也严格匹配：不是数组 / 对象就返回 `nil`。
 
+**类型强转默认关闭**（用户定）：类型不符就是类型不符 —— 用属性初始值，必填字段抛错。
+要在某个属性上强转，标 `@JCCoerce`，**规则必传**：
+`.scalar`（标量互转）/ `.stringifiedJSON`（字符串化二次解析）/ `.custom(规则)`（自己的规则）。
+**集合不做强转**：元素类型对不上就跳过那个元素。
+
 ### 6.5.7.2 字符串化 JSON 的策略保真
 
 字符串化 JSON 的二次解析必须**沿用调用方的 decoder 策略** —— 否则：
@@ -744,7 +750,7 @@ response.extra.mapValues(\.rawValue)
 | `keyDecodingStrategy = .convertFromSnakeCase` | 默认 `.useDefaultKeys` → snake_case 的 key 找不到 → 字段**静默**用默认值 |
 
 **解码作用域** —— `JCDecodeScope`
-库自己的入口点（`decode(_:from:collector:)` / `decode(_:fromString:)` / `decode(_:from:atPath:collector:)`
+库自己的入口点（`decode(_:from:collector:)` / `decode(_:fromJSONStringData:)` / `decode(_:fromJSONString:)` / `decode(_:from:atPath:collector:)`
 / `Decodable.decode(from:using:)` 等）把源 `JSONDecoder` 实例记进线程局部作用域，
 二次解析用的 decoder 按它的策略配出来 —— 精确、无反射开销。
 
@@ -757,13 +763,13 @@ response.extra.mapValues(\.rawValue)
 
 ```swift
 // 响应体是 Data 或 String 都有重载
-let page = try JSONDecoder().decode(Page.self, fromString: data)
-let page = try JSONDecoder().decode(Page.self, fromString: text)
+let page = try JSONDecoder().decode(Page.self, fromJSONStringData: data)
+let page = try JSONDecoder().decode(Page.self, fromJSONString: text)
 ```
 
 - 先取出顶层字符串，再用**同一个 decoder** 解一次 —— 策略不丢
 - 顶层不是字符串时抛 `DecodingError.typeMismatch`（不做兼容；要兼容由用户自己判断）
-- 对应 `Decodable.decode(fromString:using:)` 便捷方法（Data / String 两个重载）
+- 对应 `Decodable.decode(fromJSONString:using:)` 便捷方法（Data / String 两个重载）
 
 **日期字段是字符串时推荐用 `@JCFormat`**（如 `@JCFormat(.iso8601)`）：
 它从原始值出发，跟 decoder 的策略完全无关，任何路径都对。
@@ -778,7 +784,7 @@ Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来
 | 元素解不出来时 | 兜底 |
 |---|---|
 | 元素是模型 | 模型自己的容错（字段缺失用初始值） |
-| 元素类型漂移（`5` -> `"5"`、`"18"` -> `18`） | 强转成元素类型（`JCCoercible`） |
+| 元素类型漂移（`5` -> `"5"`、`"18"` -> `18`） | **不做强转**，跳过这个元素 |
 | 元素是枚举且原始值类型不对（`"1"` -> `.alipay`） | 按原始值重建（`RawRepresentable` 特化重载） |
 | 都不行 | **跳过这个元素**，其余照常拿 |
 
@@ -1166,7 +1172,8 @@ extension User {
 
 #### 别名查找也走强转
 
-别名路径复用同一套强转，所以 `"42"` → `Int` 42、`1` → `Bool` true 在别名上同样生效。
+别名命中后先按目标类型直接解；解不出来再按 `@JCCoerce` 的规则强转 ——
+所以标了 `@JCCoerce` 时 `"42"` → `Int` 42、`1` → `Bool` true 在别名上同样生效。
 
 **枚举也一样**：`RawRepresentable` 的别名走的是 `jcDecodeAlias` 的重载特化，
 原始值类型不匹配时会按 `RawValue` 强转（`"1"` → Int 枚举 1）。
@@ -2122,10 +2129,11 @@ JSONCodable/
 │   │   │   └── JCDynamicKey.swift      # 别名的动态 Key
 │   │   ├── Decoding/
 │   │   │   ├── JCCoerce.swift          # 类型强转链
+│   │   │   ├── JCCoercion.swift        # 强转方式（none / builtin / 自定义规则）
 │   │   │   ├── JCDecode.swift          # KeyedDecodingContainer 扩展（含诊断记录）
 │   │   │   ├── JCPath.swift            # designatedPath（superDecoder 下钻）
-│   │   │   ├── JCString.swift          # 字符串输入的解码入口（fromString / jsonString）
-│   │   │   ├── JCElements.swift        # 集合元素逐个解 + 标量强转协议
+│   │   │   ├── JCString.swift          # 字符串输入的解码入口（jsonText / jsonString）
+│   │   │   ├── JCElements.swift        # 集合元素逐个解（元素不做强转）
 │   │   │   └── JCDecodeScope.swift     # 解码作用域（报告收集 + 沿用调用方 decoder 的策略）
 │   │   ├── Format/
 │   │   │   ├── JCFormat.swift          # 格式描述 + .custom

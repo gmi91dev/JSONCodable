@@ -20,13 +20,13 @@ enum JCProbe {
 // MARK: - 类型特化（热路径）
 extension KeyedDecodingContainer {
 
-    public func jcDecodeInt(forKey key: Key, default def: @autoclosure () -> Int, alias: (() -> Int?)? = nil) -> Int {
+    public func jcDecodeInt(forKey key: Key, default def: @autoclosure () -> Int, alias: (() -> Int?)? = nil, coercion: JCCoercion? = nil) -> Int {
         if let v = try? decodeIfPresent(Int.self, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toInt(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: Int.self) as? Int {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
@@ -39,13 +39,13 @@ extension KeyedDecodingContainer {
         return v
     }
 
-    public func jcDecodeDouble(forKey key: Key, default def: @autoclosure () -> Double, alias: (() -> Double?)? = nil) -> Double {
+    public func jcDecodeDouble(forKey key: Key, default def: @autoclosure () -> Double, alias: (() -> Double?)? = nil, coercion: JCCoercion? = nil) -> Double {
         if let v = try? decodeIfPresent(Double.self, forKey: key), v.isFinite {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toDouble(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: Double.self) as? Double {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
@@ -58,13 +58,13 @@ extension KeyedDecodingContainer {
         return v
     }
 
-    public func jcDecodeFloat(forKey key: Key, default def: @autoclosure () -> Float, alias: (() -> Float?)? = nil) -> Float {
+    public func jcDecodeFloat(forKey key: Key, default def: @autoclosure () -> Float, alias: (() -> Float?)? = nil, coercion: JCCoercion? = nil) -> Float {
         if let v = try? decodeIfPresent(Float.self, forKey: key), v.isFinite {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toDouble(raw).map(Float.init) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: Float.self) as? Float {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
@@ -77,13 +77,13 @@ extension KeyedDecodingContainer {
         return v
     }
 
-    public func jcDecodeBool(forKey key: Key, default def: @autoclosure () -> Bool, alias: (() -> Bool?)? = nil) -> Bool {
+    public func jcDecodeBool(forKey key: Key, default def: @autoclosure () -> Bool, alias: (() -> Bool?)? = nil, coercion: JCCoercion? = nil) -> Bool {
         if let v = try? decodeIfPresent(Bool.self, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toBool(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: Bool.self) as? Bool {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
@@ -96,13 +96,13 @@ extension KeyedDecodingContainer {
         return v
     }
 
-    public func jcDecodeString(forKey key: Key, default def: @autoclosure () -> String, alias: (() -> String?)? = nil) -> String {
+    public func jcDecodeString(forKey key: Key, default def: @autoclosure () -> String, alias: (() -> String?)? = nil, coercion: JCCoercion? = nil) -> String {
         if let v = try? decodeIfPresent(String.self, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toString(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: String.self) as? String {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
             return v
         }
@@ -118,15 +118,17 @@ extension KeyedDecodingContainer {
     /// 其它整型（Int8 / Int16 / Int32 / Int64 / UInt …）
     ///
     /// 走 `Int` 快路径再精确转换：**越界视为类型不符**（用默认值兜底），不截断。
-    public func jcDecodeInteger<T: BinaryInteger>(forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil) -> T {
+    public func jcDecodeInteger<T: BinaryInteger>(forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) -> T {
         if let v = try? decodeIfPresent(Int.self, forKey: key), let t = T(exactly: v) {
             JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .origin)
             return t
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let i = JCCoerce.toInt(raw), let t = T(exactly: i) {
-            JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: raw.typeName))
-            return t
+        if case .value(let raw) = probe {
+            if let i = jcCoercedValue(coercion, raw, to: Int.self) as? Int, let t = T(exactly: i) {
+                JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: raw.typeName))
+                return t
+            }
         }
         if let alias, let v = alias() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
@@ -243,20 +245,35 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// 枚举兜底原因：原始值类型对得上、但没有这个 case -> `invalidEnum`，否则 `typeMismatch`
+fileprivate func jcEnumFallbackReason<T: RawRepresentable>(_ type: T.Type, raw: JCValue) -> FieldReport.HandlingType.FallbackType {
+    let name = raw.typeName
+    if T.RawValue.self == String.self, name == "String" { return .invalidEnum }
+    if T.RawValue.self == Int.self, name == "Int" { return .invalidEnum }
+    if T.RawValue.self == Double.self, name == "Double" { return .invalidEnum }
+    if T.RawValue.self == Float.self, name == "Double" { return .invalidEnum }
+    return .typeMismatch
+}
+
 // MARK: - 统一入口：泛型
 extension KeyedDecodingContainer {
 
-    public func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil) -> T {
+    @_disfavoredOverload
+    public func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) -> T {
         if let v = try? decodeIfPresent(type, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
-        // 形状不符（目标是对象实际是数组 / 值是字符串化 JSON）-> 强转后再解
-        if let coercion = jcDecodeStringified(type, forKey: key) {
-            let value = coercion.value
-            let handling: FieldReport.HandlingType = .coerced(from: coercion.sourceTypeName)
-            JCDecodeScope.record(propertyName: key.stringValue, value: value, type: handling)
-            return value
+        // 转换：字符串化 JSON 二次解析 / 规则转换
+        if let rule = coercion {
+            if rule.allowsStringified, let c = jcDecodeStringified(type, forKey: key) {
+                JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+                return c.value
+            }
+            if case .value(let raw) = jcProbe(key), let v = rule.coerced(raw, to: type) as? T {
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+                return v
+            }
         }
         if let alias, let v = alias() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
@@ -272,9 +289,8 @@ extension KeyedDecodingContainer {
 extension KeyedDecodingContainer {
 
     /// 集合特化：元素为任意 Decodable 类型的数组
-    public func jcDecodeValue<Element: Decodable>(_ type: [Element].Type, forKey key: Key, default def: @autoclosure () -> [Element], alias: (() -> [Element]?)? = nil) -> [Element] {
-        let coerce: (Decoder) -> Element? = { $0.jcDecodeCoercedElement(Element.self) }
-        if let result = jcDecodeArrayValue([Element].self, forKey: key, coerce: coerce) {
+    public func jcDecodeValue<Element: Decodable>(_ type: [Element].Type, forKey key: Key, default def: @autoclosure () -> [Element], alias: (() -> [Element]?)? = nil, coercion: JCCoercion? = nil) -> [Element] {
+        if let result = jcDecodeArrayValue([Element].self, forKey: key, coercion: coercion) {
             JCDecodeScope.record(propertyName: key.stringValue, value: result.value, type: result.type)
             return result.value
         }
@@ -287,10 +303,14 @@ extension KeyedDecodingContainer {
         return v
     }
 
-    /// 集合特化：元素为枚举（`RawRepresentable`）的数组
-    public func jcDecodeValue<Element: RawRepresentable & Decodable>(_ type: [Element].Type, forKey key: Key, default def: @autoclosure () -> [Element], alias: (() -> [Element]?)? = nil) -> [Element] where Element.RawValue: Codable {
-        let coerce: (Decoder) -> Element? = { $0.jcDecodeCoercedEnumElement(Element.self) }
-        if let result = jcDecodeArrayValue([Element].self, forKey: key, coerce: coerce) {
+}
+
+// MARK: - 统一入口：集合特化（可选数组）
+extension KeyedDecodingContainer {
+
+    /// 集合特化：可选数组（`[Element]?`）
+    public func jcDecodeValue<Element: Decodable>(_ type: Optional<[Element]>.Type, forKey key: Key, default def: @autoclosure () -> [Element]?, alias: (() -> [Element]?)? = nil, coercion: JCCoercion? = nil) -> [Element]? {
+        if let result = jcDecodeArrayValue([Element].self, forKey: key, coercion: coercion) {
             JCDecodeScope.record(propertyName: key.stringValue, value: result.value, type: result.type)
             return result.value
         }
@@ -302,12 +322,33 @@ extension KeyedDecodingContainer {
         JCDecodeScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
         return v
     }
+
+}
+
+// MARK: - 统一入口：字典特化
+extension KeyedDecodingContainer {
+
+    /// 字典特化：值为任意 Decodable 类型
+    public func jcDecodeValue<Value: Decodable>(_ type: [String: Value].Type, forKey key: Key, default def: @autoclosure () -> [String: Value], alias: (() -> [String: Value]?)? = nil, coercion: JCCoercion? = nil) -> [String: Value] {
+        if let result = jcDecodeDictionaryValue([String: Value].self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: result.value, type: result.type)
+            return result.value
+        }
+        if let alias, let v = alias() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        let v = def()
+        JCDecodeScope.record(propertyName: key.stringValue, value: v, type: jcFallbackType(jcProbe(key)))
+        return v
+    }
+
 }
 
 // MARK: - 统一入口：RawRepresentable 特化（枚举）
 extension KeyedDecodingContainer {
 
-    public func jcDecodeValue<T>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil) -> T
+    public func jcDecodeValue<T>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T, alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) -> T
         where T: RawRepresentable & Decodable, T.RawValue: Codable {
 
         if let v = try? decodeIfPresent(type, forKey: key) {
@@ -325,38 +366,19 @@ extension KeyedDecodingContainer {
             return v
         }
 
-        // 原始值是 String
-        if T.RawValue.self == String.self,
-           let s = JCCoerce.toString(raw.storage),
-           let rv = s as? T.RawValue {
-            if let v = T(rawValue: rv) {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
-                return v
-            }
-            let v = def()
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .fallback(.invalidEnum))
+        // 转换：按规则把原始值转成 RawValue，再重建
+        if let rule = coercion,
+           let rv = rule.coerced(raw.storage, to: T.RawValue.self) as? T.RawValue,
+           let v = T(rawValue: rv) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
-
-        // 原始值是 Int
-        if T.RawValue.self == Int.self,
-           let i = JCCoerce.toInt(raw.storage),
-           let rv = i as? T.RawValue {
-            if let v = T(rawValue: rv) {
-                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
-                return v
-            }
-            let v = def()
-            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .fallback(.invalidEnum))
-            return v
-        }
-
         if let alias, let v = alias() {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let v = def()
-        JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .fallback(.typeMismatch))
+        JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .fallback(jcEnumFallbackReason(T.self, raw: raw.storage)))
         return v
     }
 }
@@ -382,111 +404,138 @@ extension KeyedDecodingContainer {
             debugDescription: "Required field \"\(key.stringValue)\" is not \(expected)"))
     }
 
-    public func jcDecodeRequiredInt(forKey key: Key) throws -> Int {
+    public func jcDecodeRequiredInt(forKey key: Key, alias: (() -> Int?)? = nil, coercion: JCCoercion? = nil) throws -> Int {
         if let v = try? decodeIfPresent(Int.self, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toInt(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: Int.self) as? Int {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         throw jcRequiredError(forKey: key, expected: Int.self)
     }
 
-    public func jcDecodeRequiredString(forKey key: Key) throws -> String {
+    public func jcDecodeRequiredString(forKey key: Key, alias: (() -> String?)? = nil, coercion: JCCoercion? = nil) throws -> String {
         if let v = try? decodeIfPresent(String.self, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toString(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: String.self) as? String {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         throw jcRequiredError(forKey: key, expected: String.self)
     }
 
-    public func jcDecodeRequiredDouble(forKey key: Key) throws -> Double {
+    public func jcDecodeRequiredDouble(forKey key: Key, alias: (() -> Double?)? = nil, coercion: JCCoercion? = nil) throws -> Double {
         if let v = try? decodeIfPresent(Double.self, forKey: key), v.isFinite {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toDouble(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: Double.self) as? Double {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         throw jcRequiredError(forKey: key, expected: Double.self)
     }
 
-    public func jcDecodeRequiredBool(forKey key: Key) throws -> Bool {
+    public func jcDecodeRequiredBool(forKey key: Key, alias: (() -> Bool?)? = nil, coercion: JCCoercion? = nil) throws -> Bool {
         if let v = try? decodeIfPresent(Bool.self, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let v = JCCoerce.toBool(raw) {
+        if case .value(let raw) = probe, let v = jcCoercedValue(coercion, raw, to: Bool.self) as? Bool {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+            return v
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
         throw jcRequiredError(forKey: key, expected: Bool.self)
     }
 
     /// 泛型必填版本（嵌套模型 / 集合等）
-    public func jcDecodeRequired<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T {
+    public func jcDecodeRequired<T: Decodable>(_ type: T.Type, forKey key: Key, alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) throws -> T {
         if let v = try? decodeIfPresent(type, forKey: key) {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
             return v
         }
-        // 形状不符 -> 强转后再解；强转也失败才算必填字段缺失
-        if let coercion = jcDecodeStringified(type, forKey: key) {
-            let value = coercion.value
-            let handling: FieldReport.HandlingType = .coerced(from: coercion.sourceTypeName)
-            JCDecodeScope.record(propertyName: key.stringValue, value: value, type: handling)
-            return value
+        // 转换：字符串化 JSON 二次解析 / 规则转换；解不出来再试别名
+        if let rule = coercion {
+            if rule.allowsStringified, let c = jcDecodeStringified(type, forKey: key) {
+                JCDecodeScope.record(propertyName: key.stringValue, value: c.value, type: .coerced(from: c.sourceTypeName))
+                return c.value
+            }
+            if case .value(let raw) = jcProbe(key), let v = rule.coerced(raw, to: type) as? T {
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.typeName))
+                return v
+            }
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
         throw jcRequiredError(forKey: key, expected: type)
     }
 
     /// 集合特化的必填版本
-    public func jcDecodeRequired<Element: Decodable>(_ type: [Element].Type, forKey key: Key) throws -> [Element] {
-        let coerce: (Decoder) -> Element? = { $0.jcDecodeCoercedElement(Element.self) }
-        if let result = jcDecodeArrayValue([Element].self, forKey: key, coerce: coerce) {
+    public func jcDecodeRequired<Element: Decodable>(_ type: [Element].Type, forKey key: Key, alias: (() -> [Element]?)? = nil, coercion: JCCoercion? = nil) throws -> [Element] {
+        if let result = jcDecodeArrayValue([Element].self, forKey: key, coercion: coercion) {
             JCDecodeScope.record(propertyName: key.stringValue, value: result.value, type: result.type)
             return result.value
         }
-        throw jcRequiredError(forKey: key, expected: type)
-    }
-
-    /// 集合特化的必填版本：元素为枚举（`RawRepresentable`）的数组
-    public func jcDecodeRequired<Element: RawRepresentable & Decodable>(_ type: [Element].Type, forKey key: Key) throws -> [Element] where Element.RawValue: Codable {
-        let coerce: (Decoder) -> Element? = { $0.jcDecodeCoercedEnumElement(Element.self) }
-        if let result = jcDecodeArrayValue([Element].self, forKey: key, coerce: coerce) {
-            JCDecodeScope.record(propertyName: key.stringValue, value: result.value, type: result.type)
-            return result.value
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
         throw jcRequiredError(forKey: key, expected: type)
     }
 
     /// 其它整型的必填版本
-    public func jcDecodeRequiredInteger<T: BinaryInteger>(forKey key: Key) throws -> T {
+    public func jcDecodeRequiredInteger<T: BinaryInteger>(forKey key: Key, alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) throws -> T {
         if let v = try? decodeIfPresent(Int.self, forKey: key), let t = T(exactly: v) {
             JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .origin)
             return t
         }
         let probe = jcProbe(key)
-        if case .value(let raw) = probe, let i = JCCoerce.toInt(raw), let t = T(exactly: i) {
-            JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: raw.typeName))
-            return t
+        if case .value(let raw) = probe {
+            if let i = jcCoercedValue(coercion, raw, to: Int.self) as? Int, let t = T(exactly: i) {
+                JCDecodeScope.record(propertyName: key.stringValue, value: t, type: .coerced(from: raw.typeName))
+                return t
+            }
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
         }
         throw jcRequiredError(forKey: key, expected: T.self)
     }
 
     /// 带 `@JCFormat` 的必填版本：解不到就抛，不留默认值
-    public func jcDecodeRequiredFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, format: JCFormat) throws -> T {
+    public func jcDecodeRequiredFormatted<T: Decodable>(_ type: T.Type, forKey key: Key, format: JCFormat, alias: (() -> T?)? = nil) throws -> T {
         guard let raw = try? decodeIfPresent(JCAny.self, forKey: key) else {
+            if let v = alias?() {
+                JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+                return v
+            }
             throw jcRequiredError(forKey: key, expected: type)
         }
         if let v = format.transformFromJSON(raw) as? T {
@@ -497,8 +546,25 @@ extension KeyedDecodingContainer {
             JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .coerced(from: raw.storage.typeName))
             return v
         }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
         throw jcRequiredError(forKey: key, expected: type)
     }
+    /// 字典特化的必填版本
+    public func jcDecodeRequired<Value: Decodable>(_ type: [String: Value].Type, forKey key: Key, alias: (() -> [String: Value]?)? = nil, coercion: JCCoercion? = nil) throws -> [String: Value] {
+        if let result = jcDecodeDictionaryValue([String: Value].self, forKey: key, coercion: coercion) {
+            JCDecodeScope.record(propertyName: key.stringValue, value: result.value, type: result.type)
+            return result.value
+        }
+        if let v = alias?() {
+            JCDecodeScope.record(propertyName: key.stringValue, value: v, type: .origin)
+            return v
+        }
+        throw jcRequiredError(forKey: key, expected: type)
+    }
+
 }
 
 // MARK: - 内部工具
@@ -506,7 +572,7 @@ extension KeyedDecodingContainer {
 
     /// 探测原始值（区分「没有这个 key」和「值是 null」）
     @inline(__always)
-    fileprivate func jcProbe(_ key: Key) -> JCProbe {
+    func jcProbe(_ key: Key) -> JCProbe {
         if let raw = try? decodeIfPresent(JCAny.self, forKey: key) {
             return .value(raw.storage)
         }

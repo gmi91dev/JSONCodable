@@ -64,8 +64,7 @@ extension JSONDecoder {
     ///
     /// - Parameter collector: 传 `nil` 时行为与没有报告功能时**完全一致**
     ///   （容错兜底、不记录、不中断）
-    public func decode<T: Decodable>(_ type: T.Type, from data: Data,
-                                      collector: ReportCollector? = nil) throws -> T {
+    public func decode<T: Decodable>(_ type: T.Type, from data: Data, collector: ReportCollector? = nil) throws -> T {
         try JCDecodeScope.with(self, collector: collector) {
             try decode(type, from: data)
         }
@@ -85,8 +84,7 @@ extension Decodable {
     /// 从 JSON 解码，并把「每个字段拿到了什么值」记进收集器
     ///
     /// - Parameter collector: 传 `nil` 时行为与没有报告功能时**完全一致**
-    public static func decode(from data: Data, using decoder: JSONDecoder = .init(),
-                               collector: ReportCollector? = nil) -> Self? {
+    public static func decode(from data: Data, using decoder: JSONDecoder = .init(), collector: ReportCollector? = nil) -> Self? {
         try? decoder.decode(Self.self, from: data, collector: collector)
     }
 

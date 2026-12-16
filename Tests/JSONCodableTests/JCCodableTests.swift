@@ -8,9 +8,12 @@ import Testing
 
 @JCCodable
 struct Person: Codable {
+    @JCCoerce(.scalar)
     var name: String = ""
+    @JCCoerce(.scalar)
     var age: Int = 0
     var nickname: String?
+    @JCCoerce(.scalar)
     var required: String
 }
 
@@ -211,6 +214,7 @@ struct AliasedExactKeyModel: Codable {
 @JCCodable
 public struct PublicModel: Codable {
     public var name: String = ""
+    @JCCoerce(.scalar)
     public var age: Int = 0
 }
 
@@ -218,4 +222,119 @@ public struct PublicModel: Codable {
     let m = try JSONDecoder().decode(PublicModel.self, from: Data("{\"name\":\"x\",\"age\":\"7\"}".utf8))
     #expect(m.name == "x")
     #expect(m.age == 7)
+}
+
+// ============================================================================
+// 必填字段 + @JCAlias
+// ============================================================================
+
+@JCCodable
+struct RequiredAliasModel: Codable {
+    @JCAlias("user_id")
+    var id: String
+}
+
+@JCCodable
+struct RequiredFormattedAliasModel: Codable {
+    @JCAlias("created_at")
+    @JCFormat(.iso8601)
+    var createdAt: Date
+}
+
+@JCCodable
+struct OptionalFormattedAliasModel: Codable {
+    @JCAlias("created_at")
+    @JCFormat(.iso8601)
+    var createdAt: Date = Date(timeIntervalSince1970: 0)
+}
+
+@JCCodable
+struct RequiredArrayAliasModel: Codable {
+    @JCAlias("items")
+    var list: [String]
+}
+
+enum RequiredAliasEnum: Int, Codable { case a = 1, b = 2 }
+
+@JCCodable
+struct RequiredEnumAliasModel: Codable {
+    @JCAlias("v")
+    var e: RequiredAliasEnum
+}
+
+@Test func 必填字段也能用别名() throws {
+    let m = try JSONDecoder().decode(RequiredAliasModel.self, from: Data(#"{"user_id":"A"}"#.utf8))
+    #expect(m.id == "A")
+}
+
+@Test func 必填字段标准名优先于别名() throws {
+    let m = try JSONDecoder().decode(RequiredAliasModel.self, from: Data(#"{"id":"B","user_id":"A"}"#.utf8))
+    #expect(m.id == "B")
+}
+
+@Test func 必填字段别名没命中仍然抛错() {
+    #expect(throws: DecodingError.self) {
+        try JSONDecoder().decode(RequiredAliasModel.self, from: Data("{}".utf8))
+    }
+}
+
+@Test func 必填字段的格式别名能解() throws {
+    let m = try JSONDecoder().decode(RequiredFormattedAliasModel.self, from: Data(#"{"created_at":"2026-01-01T00:00:00Z"}"#.utf8))
+    #expect(m.createdAt == Date(timeIntervalSince1970: 1767225600))
+}
+
+@Test func 可选字段的格式别名能解() throws {
+    let m = try JSONDecoder().decode(OptionalFormattedAliasModel.self, from: Data(#"{"created_at":"2026-01-01T00:00:00Z"}"#.utf8))
+    #expect(m.createdAt == Date(timeIntervalSince1970: 1767225600))
+}
+
+@Test func 必填集合字段也能用别名() throws {
+    let m = try JSONDecoder().decode(RequiredArrayAliasModel.self, from: Data(#"{"items":["a"]}"#.utf8))
+    #expect(m.list == ["a"])
+}
+
+@Test func 必填枚举字段也能用别名() throws {
+    let m = try JSONDecoder().decode(RequiredEnumAliasModel.self, from: Data(#"{"v":2}"#.utf8))
+    #expect(m.e == .b)
+}
+
+// ============================================================================
+// Double / Float rawValue 枚举
+// ============================================================================
+
+enum DoubleRawEnum: Double, Codable { case low = 1.0, high = 2.0 }
+
+@JCCodable
+struct DoubleRawEnumModel: Codable {
+    @JCCoerce(.scalar)
+    var level: DoubleRawEnum = .low
+}
+
+@Test func Double枚举原始值也能强转() throws {
+    let m = try JSONDecoder().decode(DoubleRawEnumModel.self, from: Data(#"{"level":"2.0"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+enum FloatRawEnum: Float, Codable { case low = 1.0, high = 2.0 }
+
+@JCCodable
+struct FloatRawEnumModel: Codable {
+    @JCCoerce(.scalar)
+    var level: FloatRawEnum = .low
+}
+
+@Test func Float枚举原始值也能强转() throws {
+    let m = try JSONDecoder().decode(FloatRawEnumModel.self, from: Data(#"{"level":"2.0"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+@JCCodable
+struct DoubleRawEnumArrayModel: Codable {
+    var levels: [DoubleRawEnum] = []
+}
+
+@Test func Double枚举数组里不强转_按原始值重建没有() throws {
+    // 集合不做强转："2.0" 解不成 Double 枚举 -> 跳过
+    let m = try JSONDecoder().decode(DoubleRawEnumArrayModel.self, from: Data(#"{"levels":["2.0",1]}"#.utf8))
+    #expect(m.levels == [.low])
 }

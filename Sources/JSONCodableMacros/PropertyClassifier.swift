@@ -22,6 +22,14 @@ enum PropertyRole {
     case required
 }
 
+/// 属性上的强转标注
+enum CoercionKind {
+    /// 没标 `@JCCoerce` —— 不强转
+    case none
+    /// 标了 `@JCCoerce` —— 规则表达式（源码）
+    case rule(String)
+}
+
 /// 解码入口的形态
 enum DecodeType {
     case int, double, float, bool, string
@@ -67,6 +75,7 @@ struct ClassifiedProperty {
     let isOptionalType: Bool
     let role: PropertyRole
     let decodeType: DecodeType
+    let coercion: CoercionKind
     // 初始值源码
     let initializer: String?
     // @JCFormat(...) 的参数源码
@@ -92,6 +101,12 @@ enum PropertyClassifier {
         attributes(of: decl, named: "JCFormat")
     }
     
+    /// `@JCCoerce` 的强转标注
+    static func coercionKind(_ decl: VariableDeclSyntax) -> CoercionKind {
+        guard let arg = attributes(of: decl, named: "JCCoerce") else { return .none }
+        return .rule(arg)
+    }
+
     /// `@JCAlias("a", "b")` 的别名列表
     static func aliasList(_ decl: VariableDeclSyntax) -> [String] {
         for attr in decl.attributes {
@@ -171,7 +186,7 @@ extension PropertyClassifier {
             guard case .attribute(let a) = attr else { continue }
             let name = a.attributeName.trimmedDescription
             // 已知的本库注解不算属性包装器
-            if name == "JCFormat" || name == "JCIgnored" || name == "JCAlias" { continue }
+            if name == "JCFormat" || name == "JCIgnored" || name == "JCAlias" || name == "JCCoerce" { continue }
             return true
         }
         return false
@@ -249,6 +264,7 @@ extension PropertyClassifier {
                 isOptionalType: isOptionalType,
                 role: role,
                 decodeType: decodeType(for: typeText, hasFormat: format != nil),
+                coercion: coercionKind(decl),
                 initializer: initSource,
                 formatExpr: format,
                 aliases: aliasList(decl),

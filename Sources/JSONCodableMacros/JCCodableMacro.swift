@@ -76,6 +76,9 @@ public struct JCCodableMacro: ExtensionMacro {
         if wantsDecodable || wantsEncodable {
             let constants = formatConstantsDecl(props)
             if !constants.isEmpty { body.append(constants) }
+
+            let coercionConstants = coercionConstantsDecl(props)
+            if !coercionConstants.isEmpty { body.append(coercionConstants) }
         }
 
         if wantsDecodable {
@@ -117,25 +120,27 @@ extension JCCodableMacro {
             let def = p.initializer ?? "nil"
             /// 别名兜底（没有别名就是空串）
             let alias = p.aliases.isEmpty ? "" : ", alias: { \(aliasCall(p)) }"
+            /// 强转参数（`@JCCoerce` 决定要不要转、怎么转）
+            let coercion = coercionArgument(p)
 
             if p.isRequired {
                 // 必填：解不到抛错
                 if p.formatExpr != nil {
-                    return "        self.\(p.name) = try c.jcDecodeRequiredFormatted(\(p.typeText).self, forKey: \(key), format: Self.\(formatConstantName(p)))"
+                    return "        self.\(p.name) = try c.jcDecodeRequiredFormatted(\(p.typeText).self, forKey: \(key), format: Self.\(formatConstantName(p))\(alias))"
                 }
                 switch p.decodeType {
                 case .int:
-                    return "        self.\(p.name) = try c.jcDecodeRequiredInt(forKey: \(key))"
+                    return "        self.\(p.name) = try c.jcDecodeRequiredInt(forKey: \(key)\(alias)\(coercion))"
                 case .integer:
-                    return "        self.\(p.name) = try c.jcDecodeRequiredInteger(forKey: \(key))"
+                    return "        self.\(p.name) = try c.jcDecodeRequiredInteger(forKey: \(key)\(alias)\(coercion))"
                 case .string:
-                    return "        self.\(p.name) = try c.jcDecodeRequiredString(forKey: \(key))"
+                    return "        self.\(p.name) = try c.jcDecodeRequiredString(forKey: \(key)\(alias)\(coercion))"
                 case .double:
-                    return "        self.\(p.name) = try c.jcDecodeRequiredDouble(forKey: \(key))"
+                    return "        self.\(p.name) = try c.jcDecodeRequiredDouble(forKey: \(key)\(alias)\(coercion))"
                 case .bool:
-                    return "        self.\(p.name) = try c.jcDecodeRequiredBool(forKey: \(key))"
+                    return "        self.\(p.name) = try c.jcDecodeRequiredBool(forKey: \(key)\(alias)\(coercion))"
                 default:
-                    return "        self.\(p.name) = try c.jcDecodeRequired(\(p.typeText).self, forKey: \(key))"
+                    return "        self.\(p.name) = try c.jcDecodeRequired(\(p.typeText).self, forKey: \(key)\(alias)\(coercion))"
                 }
             }
 
@@ -170,7 +175,7 @@ extension JCCodableMacro {
                 call = "c.jcDecodeValue(\(p.typeText).self, forKey: \(key)"
             }
 
-            return "        self.\(p.name) = \(call), default: \(def)\(alias))"
+            return "        self.\(p.name) = \(call), default: \(def)\(alias)\(coercion))"
         }
 
         var body = lines.joined(separator: "\n")
@@ -191,27 +196,30 @@ extension JCCodableMacro {
     /// 生成别名兜底调用：`decoder.jcDecodeAliasInt(aliases: ["user_id"])`
     private static func aliasCall(_ p: ClassifiedProperty) -> String {
         let list = "[" + p.aliases.map { "\"\($0)\"" }.joined(separator: ", ") + "]"
+        let coercion = coercionArgument(p)
         switch p.decodeType {
         case .int:
-            return "decoder.jcDecodeAliasInt(aliases: \(list))"
+            return "decoder.jcDecodeAliasInt(aliases: \(list)\(coercion))"
         case .integer:
-            return "decoder.jcDecodeAliasInteger(aliases: \(list))"
+            return "decoder.jcDecodeAliasInteger(aliases: \(list)\(coercion))"
         case .double:
-            return "decoder.jcDecodeAliasDouble(aliases: \(list))"
+            return "decoder.jcDecodeAliasDouble(aliases: \(list)\(coercion))"
         case .float:
-            return "decoder.jcDecodeAliasFloat(aliases: \(list))"
+            return "decoder.jcDecodeAliasFloat(aliases: \(list)\(coercion))"
         case .bool:
-            return "decoder.jcDecodeAliasBool(aliases: \(list))"
+            return "decoder.jcDecodeAliasBool(aliases: \(list)\(coercion))"
         case .string:
-            return "decoder.jcDecodeAliasString(aliases: \(list))"
+            return "decoder.jcDecodeAliasString(aliases: \(list)\(coercion))"
         case .any:
             return "decoder.jcDecodeAliasAny(aliases: \(list))"
         case .anyObject:
             return "decoder.jcDecodeAliasAnyObject(aliases: \(list))"
         case .anyArray:
             return "decoder.jcDecodeAliasAnyArray(aliases: \(list))"
-        case .generic, .formatted:
-            return "decoder.jcDecodeAlias(\(p.typeText).self, aliases: \(list))"
+        case .generic:
+            return "decoder.jcDecodeAlias(\(p.typeText).self, aliases: \(list)\(coercion))"
+        case .formatted:
+            return "decoder.jcDecodeAliasFormatted(\(p.typeText).self, format: Self.\(formatConstantName(p)), aliases: \(list))"
         }
     }
     
@@ -286,6 +294,43 @@ extension JCCodableMacro {
         return """
             \(lines.joined(separator: "\n"))
         """
+    }
+
+    /// 强转规则的常量：private static let jcCoerce<属性名>: any JCCoercionRule = …
+    private static func coercionConstantsDecl(_ props: [ClassifiedProperty]) -> String {
+        let lines = props.compactMap { p -> String? in
+            guard case .rule(let expr) = p.coercion else { return nil }
+            return "        private static let \(coercionConstantName(p)): JCCoercion = \(expr)"
+        }
+        guard !lines.isEmpty else { return "" }
+        return """
+            \(lines.joined(separator: "\n"))
+            """
+    }
+
+    /// 强转常量的名字：jcCoerce<属性名>（如 jcCoerceAge）
+    private static func coercionConstantName(_ p: ClassifiedProperty) -> String {
+        let name = p.name
+        return "jcCoerce" + name.prefix(1).uppercased() + String(name.dropFirst())
+    }
+
+    /// 强转参数：没标 `@JCCoerce` -> 空串
+    ///
+    /// `JCAny` 字段和带 `@JCFormat` 的字段不带这个参数 ——
+    /// 前者本来就是「任意 JSON」，后者的转换由格式决定。
+    private static func coercionArgument(_ p: ClassifiedProperty) -> String {
+        switch p.decodeType {
+        case .any, .anyObject, .anyArray, .formatted:
+            return ""
+        default:
+            break
+        }
+        switch p.coercion {
+        case .none:
+            return ""
+        case .rule:
+            return ", coercion: Self.\(coercionConstantName(p))"
+        }
     }
 
     /// 格式常量的名字：jcFmt<属性名>（如 jcFmtCreatedAt）
