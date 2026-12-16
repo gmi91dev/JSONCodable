@@ -35,9 +35,9 @@ struct ContentView: View {
                     .pickerStyle(.segmented)
                 }
 
-                if let error = vm.error {
+                if !vm.error.isEmpty {
                     Section("解析失败") {
-                        Text(error)
+                        Text(vm.error)
                             .font(.system(size: 13, design: .monospaced))
                             .foregroundStyle(.red)
                             .textSelection(.enabled)
