@@ -108,9 +108,96 @@ Swift 自带的 Codable 合成会忽略属性初始值；`@JCCodable` 把初始�
 | 类型不符 | 自动强转（见下节） |
 | 非法枚举值 | 用属性初始值 |
 | 子模型整体类型不符 | 子模型降级，父模型不丢 |
-| 目标数组、实际是单个值 | 包成 1 元素数组 |
-| 目标对象、实际是数组 | 取第一个元素 |
 | 值是「字符串化的 JSON」 | 二次解析 |
+
+### 字符串化 JSON 的二次解析
+
+值是「字符串化的 JSON」时（`{"address": "{\"city\": \"上海\"}"}`），库会二次解析后再解：
+
+```swift
+@JCCodable
+struct Person: Codable {
+    var address: Address = Address()
+}
+// {"address": "{\"city\": \"上海\", \"zip\": \"200000\"}"} -> address.city == "上海"
+```
+
+- 只对**字符串化 JSON** 生效
+- 其它形状不符（目标是对象、实际是数组；目标是数组、实际是单个值）**不强转** ——
+  按类型不符处理：用属性初始值，必填字段抛错
+- 只在标准解码**失败之后**才触发，正常数据一点开销都没有
+- 报告里记成 `.coerced(from: "String")`
+
+| 场景 | 字符串化 JSON |
+|---|---|
+| `JCAny` 字段 | ✅ |
+| 模型类型属性（`var address: Address`） | ✅ |
+| 集合类型属性（`var addresses: [Address]`） | ✅ |
+| 必填的属性 | ✅ |
+| 别名指向模型 / 集合类型 | ✅ |
+
+### 集合元素逐个解
+
+Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来，整个数组报废，
+连完全没问题的元素也一起丢。JSONCodable 改成逐个解：
+
+```json
+{"houses": [{"city": "上海"}, ["乱码"]]}
+```
+
+```swift
+// -> houses.count == 1，只有 ["乱码"] 那个元素被跳过
+```
+
+| 元素解不出来时 | 兜底 |
+|---|---|
+| 元素是模型 | 模型自己的容错（字段缺失用初始值） |
+| 元素类型漂移（`5` -> `"5"`、`"18"` -> `18`） | 强转成元素类型 |
+| 元素是枚举且原始值类型不对（`"1"` -> `.alipay`） | 按原始值重建 |
+| 都不行 | **跳过这个元素**，其余照常拿 |
+
+> ⚠️ 集合**全部**元素都解不出来时，整个集合降级为空集合（必填字段则抛错）。
+
+集合元素同样能拿到调用方的解码策略 —— 元素是用用户那个 decoder 实例解的，
+`keyDecodingStrategy`、`dateDecodingStrategy` 都在。
+
+### 字符串化 JSON
+
+后端有时把 JSON 塞进字符串字段，甚至把整个响应体做成字符串。
+
+**字段级**（`{"orders": "[...]"}`）：库的容错会**自动二次解析**，不用你管。
+
+**顶层**（整个响应体是 `"{\"orders\":[...]}"`）：原生 `decode(_:from:)` 会直接 `typeMismatch`
+—— JSONDecoder 只按结构解，它不知道字符串里装着 JSON。用库的方法：
+
+```swift
+// 顶层是 JSON 字符串（响应体是 Data）
+let page = try JSONDecoder().decode(Page.self, fromString: data)
+
+// 响应体是 String 也行
+let page = try JSONDecoder().decode(Page.self, fromString: text)
+
+// 便捷写法
+let page = Page.decode(fromString: data)
+let page = Page.decode(fromString: text)
+```
+
+> ⚠️ 顶层必须是 JSON 字符串。不是的话抛 `DecodingError.typeMismatch` ——
+> 不会替你当普通 JSON 解。普通 JSON 请用 `decode(_:from:)`。
+
+二次解析**沿用调用方的 decoder 策略**（日期、key）—— 所以下面这种也能正确解：
+
+```swift
+let decoder = JSONDecoder()
+decoder.keyDecodingStrategy = .convertFromSnakeCase
+decoder.dateDecodingStrategy = .iso8601
+
+// 字符串化 + snake_case + ISO8601 日期
+let page = try decoder.decode(Page.self, fromString: data)
+```
+
+> ⚠️ 日期字段如果是字符串，**推荐用 `@JCFormat`**（比如 `@JCFormat(.iso8601)`）：
+> 它从原始值出发，跟 decoder 的策略完全无关，任何路径都对。
 
 ---
 
@@ -267,6 +354,35 @@ struct User: Codable {
 > ⚠️ 如果设置了 `JSONDecoder.keyDecodingStrategy = .convertFromSnakeCase`，别名要写成
 > **转换后**的形态（`"userId"` 而不是 `"user_id"`）。
 
+### key 匹配是精确的
+
+除了 `@JCAlias`，库**不做任何隐式多 key 匹配** —— 不自动转 snake_case、不做大小写不敏感。
+命名风格转换交给 Foundation 的 `keyDecodingStrategy`（你自己配），需要多个候选 key 就用 `@JCAlias` 显式声明。
+
+```swift
+@JCCodable
+struct User: Codable {
+    var createdAt: String = ""
+}
+
+// 默认 decoder：created_at 匹配不上 createdAt（精确匹配）
+try JSONDecoder().decode(User.self, from: #"{"created_at":"x"}"#.data(using: .utf8)!)
+// -> createdAt == ""
+
+// 配了 keyDecodingStrategy 就按它的来
+let decoder = JSONDecoder()
+decoder.keyDecodingStrategy = .convertFromSnakeCase
+try decoder.decode(User.self, from: #"{"created_at":"x"}"#.data(using: .utf8)!)
+// -> createdAt == "x"
+
+// 或者显式声明候选 key
+@JCCodable
+struct AliasedUser: Codable {
+    @JCAlias("created_at")
+    var createdAt: String = ""
+}
+```
+
 ---
 
 ## `didFinishMapping()` 解码后回调
@@ -303,11 +419,16 @@ let user = User.decode(atPath: "data.user", from: data)
 // 或
 let decoder = JSONDecoder()
 let user = try decoder.decode(User.self, from: data, atPath: "data.user")
+
+// 也要解码报告的话，传收集器
+let report = ReportCollector(level: .info)
+let user = try decoder.decode(User.self, from: data, atPath: "data.user", collector: report)
 ```
 
 - 单次解析（`superDecoder` 逐层下钻），不重新序列化
 - 保留 decoder 配置（`keyDecodingStrategy` 等）
 - 目标模型的容错照常生效
+- 传 `collector` 一样能拿到逐字段报告
 
 ---
 
@@ -345,6 +466,10 @@ data.objectValue
 data.rawValue
 ```
 
+> ⚠️ `intValue`：`Double` 会被**截断**（19.9 -> 19）。不能丢精度的场景用 `doubleValue`。
+> `arrayValue` / `objectValue`：**严格匹配** —— 不是数组 / 对象就返回 `nil`（不做形状转换）。
+> 值是「字符串化的 JSON」时会二次解析后再判断。
+
 **为什么不用 `Any`**：Foundation 的 `Any` 会被 `NSNumber` 污染 —— 后端发 `true`，`value as? Int`
 拿到的是 `1`。`JCAny` 内部用 `JCValue` 精确区分 `int` / `double` / `bool`。
 
@@ -362,6 +487,13 @@ data.rawValue
 let report = ReportCollector(level: .info)
 let person = try JSONDecoder().decode(Person.self, from: data, collector: report)
 print(report.summary)
+```
+
+`decode(atPath:)` 也支持同一个收集器：
+
+```swift
+let report = ReportCollector(level: .info)
+let person = try JSONDecoder().decode(Person.self, from: data, atPath: "data.person", collector: report)
 ```
 
 输出：
@@ -405,6 +537,8 @@ report.fields["age"]     // 按字段路径索引
 
 > ⚠️ `FieldReport.value` 是 `Any?`（模型里的值可能是任意类型）—— 只适合给人看，
 > 直接 JSON 序列化时 `true` 会被 `NSNumber` 变成 `1`。
+> `FieldReport` **不是 `Sendable`**，不要跨并发域传递。
+> 取值的文本用 `displayValue`（直接插值 `value` 会带 `Optional(...)` 外壳）。
 
 ---
 
@@ -429,6 +563,9 @@ public protocol JCValueTransformer: Sendable {
 
 转换器必须 `Sendable`（宏会把它提升为 `static let`）。
 **框架不承诺转换后的值与原值相等** —— 转换器做什么由它自己定义，只要两个方向都能转。
+编码方向转换器返回 `nil` 时抛错（编码结果不能静默丢字段）。
+
+- `JCURLTransformer(prefix:)`：读时可补前缀，写时原样输出。
 
 ---
 
@@ -441,6 +578,9 @@ let text = try person.toJSONString()
 let data = try person.toJSONData(options: [.prettyPrinted])
 let dict = try person.toDictionary()
 ```
+
+> ⚠️ `toDictionary()` 会经过 JSON 中转，数值会变成 `NSNumber`。
+> 需要精确类型时用 `toJSONData` + `JSONSerialization` 自己处理。
 
 ---
 

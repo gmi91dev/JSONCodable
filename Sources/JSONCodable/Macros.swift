@@ -6,21 +6,11 @@
 //
 // ============================================================================
 // 宏的声明
-//
-// 放在运行时模块里，这样用户 `import JSONCodable` 就同时拿到运行时和宏，
-//
-// 插件实现在独立 target `JSONCodableMacros`：
-//   · 它只做语法变换，**不依赖运行时**（避免循环依赖）
-//   · `#externalMacro(module:type:)` 的 module 名 = 插件 target 名
-//   · swift-syntax 只在编译插件时用到，最终以编译产物分发
 // ============================================================================
 
 import Foundation
 
 /// 核心宏：为类型生成容错的 `init(from:)` / `encode(to:)` / `CodingKeys`
-///
-/// - `names: arbitrary`：生成的成员名取决于用户的属性名（`CodingKeys` / `jcFmt*`），
-///   无法穷举，所以用 `arbitrary`（swift-syntax 官方示例也是这么写的）。
 @attached(extension, names: arbitrary)
 public macro JCCodable() = #externalMacro(module: "JSONCodableMacros", type: "JCCodableMacro")
 

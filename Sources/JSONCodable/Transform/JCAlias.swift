@@ -5,15 +5,7 @@
 //  Created by gmi91 on 2026/12/14.
 //
 // ============================================================================
-// 处理字段别名
-//
-// 语义：`CodingKeys` 管「标准名」，别名管「后端历史遗留的其它 key」。
-//       解码时先试标准名，取不到依次试别名（首个非 null 命中）；
-//       编码永远写标准名 → 天然对称。
-//
-// ⚠️ 实现要点（踩过的坑）：
-//   `KeyedDecodingContainer.superDecoder()`（不带参数）返回的是**父层级**的
-//   Decoder，拿不到当前层级 —— 必须用传进来的 `Decoder` 再建一个动态容器。
+// 字段别名（@JCAlias）
 // ============================================================================
 
 import Foundation
@@ -27,8 +19,7 @@ extension Decoder {
 
     /// 逐个别名尝试，返回**第一个非 null 命中**
     ///
-    /// - 支持 `"a.b.c"` 嵌套路径：逐层 `superDecoder(forKey:)` 下钻
-    /// - 下钻逻辑只此一份，`jcFirstAliasRaw` 与泛型版本都走这里
+    /// - 支持 `"a.b.c"` 嵌套路径
     fileprivate func jcFirstAlias<T>(
         _ aliases: [String],
         _ body: (KeyedDecodingContainer<JCDynamicKey>, JCDynamicKey) throws -> T?
@@ -68,7 +59,7 @@ extension Decoder {
             (try? c.decodeIfPresent(JCAny.self, forKey: k))?.storage
         }
     }
-    
+
 }
 
 // MARK: - 类型特化的别名入口（宏生成的代码调用）
@@ -125,19 +116,34 @@ extension Decoder {
     }
 
     /// 泛型（模型 / 集合等）
+    ///
+    /// 与标量别名一样，命中后也做**形变强转**：
+    /// 目标是对象、实际是数组时取第一个对象元素；值是字符串化的 JSON 时二次解析。
     public func jcDecodeAlias<T: Decodable>(_ type: T.Type, aliases: [String]) -> T? {
         jcFirstAlias(aliases) { c, k in
-            try? c.decodeIfPresent(type, forKey: k)
+            if let v = try? c.decodeIfPresent(type, forKey: k) { return v }
+            // 形状不符 -> 强转
+            guard let sub = try? c.superDecoder(forKey: k) else { return nil }
+            return sub.jcDecodeStringified(type)?.value
         }
     }
 
-    /// 枚举 / `RawRepresentable` 的超集版本：**别名命中后也做原始值强转**
-    ///
-    /// 与 `jcDecodeValue` 的 RawRepresentable 重载保持一致：
-    /// 先按类型直接解；解不了就拿原始 JSON 值，按 `RawValue` 重建。
-    ///
-    /// ⚠️ 不能在这里再调 `jcDecodeAlias(type, aliases:)` —— 那样会被重载解析选中自己，
-    ///    变成无限递归。直接走 `jcFirstAlias` 走一遍普通解码。
+    /// 集合特化：元素为任意 Decodable 类型的数组
+    public func jcDecodeAlias<Element: Decodable>(_ type: [Element].Type, aliases: [String]) -> [Element]? {
+        jcFirstAlias(aliases) { c, k in
+            c.jcDecodeArrayValue([Element].self, forKey: k, coerce: { $0.jcDecodeCoercedElement(Element.self) })?.value
+        }
+    }
+
+    /// 集合特化：元素为枚举（`RawRepresentable`）的数组
+    public func jcDecodeAlias<Element: RawRepresentable & Decodable>(_ type: [Element].Type, aliases: [String]) -> [Element]? where Element.RawValue: Codable {
+        jcFirstAlias(aliases) { c, k in
+            let coerce: (Decoder) -> Element? = { $0.jcDecodeCoercedEnumElement(Element.self) }
+            return c.jcDecodeArrayValue([Element].self, forKey: k, coerce: coerce)?.value
+        }
+    }
+
+    /// 枚举 / `RawRepresentable` 版本：别名命中后也做原始值强转
     public func jcDecodeAlias<T>(_ type: T.Type, aliases: [String]) -> T?
         where T: RawRepresentable & Decodable, T.RawValue: Codable {
 

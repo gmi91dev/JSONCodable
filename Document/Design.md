@@ -316,8 +316,6 @@ public struct FieldReport: CustomStringConvertible {
     public let type: HandlingType
     public let modelName: String
     public let codingPath: [String]
-    public let file: String?
-    public let line: Int?
     public var isProblem: Bool { type != .origin }
 }
 
@@ -506,8 +504,6 @@ public struct FieldReport: CustomStringConvertible {
     public let type: HandlingType        // 处理方式
     public let modelName: String         // 归属模型（最内层）
     public let codingPath: [String]      // 嵌套路径
-    public let file: String?             // 字段声明处
-    public let line: Int?
 
     public enum HandlingType: Sendable, Equatable {
         case origin                          // 原样取到
@@ -518,6 +514,9 @@ public struct FieldReport: CustomStringConvertible {
         }
     }
     public var isProblem: Bool { type != .origin }
+
+    /// 值的文本表示（可选值不带 Optional(...) 外壳）
+    public var displayValue: String
 }
 
 /// 一次解码的报告收集器
@@ -542,6 +541,10 @@ extension JSONDecoder {
     /// collector 为 nil 时行为与没有报告功能时完全一致
     public func decode<T: Decodable>(_ type: T.Type, from data: Data,
                                       collector: ReportCollector? = nil) throws -> T
+
+    /// 包装层场景同样有报告
+    public func decode<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String,
+                                      collector: ReportCollector? = nil) throws -> T
 }
 ```
 
@@ -552,8 +555,8 @@ extension JSONDecoder {
 ```swift
 // 宏生成的代码
 init(from decoder: Decoder) throws {
-    ReportScope.pushModel("Person")
-    defer { ReportScope.popModel() }
+    JCDecodeScope.pushModel("Person")
+    defer { JCDecodeScope.popModel() }
     ...
 }
 ```
@@ -615,11 +618,11 @@ internal enum JCValue: Decodable, Equatable, Hashable, Sendable {
 
     // 捕获任意 JSON 值
     init(from decoder: Decoder) throws
-    // 容错规则 3
+    // 严格：不是数组 -> []
     var asArray: [JCValue] { get }
-    // 容错规则 2
+    // 严格：不是对象 -> [:]
     var asObject: [String: JCValue] { get }
-    // 容错规则 5
+    // 字符串化的 JSON -> 二次解析
     var unwrapped: JCValue { get }
 }
 
@@ -704,28 +707,113 @@ response.extra.mapValues(\.rawValue)
 
 因为 `JCAny` 本身是 `Codable`，**编译器仍能正常合成 `Encodable`** —— 宏不需要生成 `encode(to:)`。
 
-### 6.5.7 容错规则（7 条）
+### 6.5.7 容错规则
 
 这是"后台数据不确定"场景的核心价值：
 
-| # | 场景 | 行为 | 实现在 |
-|---|---|---|---|
-| 1 | key 缺失 | 用属性默认值 | helper |
-| 2 | 值为 `null` | 用属性默认值 | helper |
-| 3 | **目标数组，实际是单个值** | **包成 1 元素数组** | `JCValue.asArray` |
-| 4 | **目标对象，实际是数组** | **取第一个元素** | `JCValue.asObject` |
-| 5 | **值是"字符串化的 JSON"** | **二次解析** | `JCValue.unwrapped` |
-| 6 | 目标是 `JCAny` | 原样接收任何类型 | — |
-| 7 | 数字的 Int/Double 区分 | 内部精确区分；`rawValue` 优先给 `Int` | `JCValue` |
+| # | 场景 | 行为 | 实现在 | 适用范围 |
+|---|---|---|---|---|
+| 1 | key 缺失 | 用属性默认值 | helper | 全部属性 |
+| 2 | 值为 `null` | 用属性默认值 | helper | 全部属性 |
+| 3 | 目标是对象，实际是数组 | **不强转** —— 用属性默认值 | — | 全部属性 |
+| 4 | 目标是数组，实际是单个值 | **不强转** —— 用属性默认值 | — | 全部属性 |
+| 5 | **值是"字符串化的 JSON"** | **二次解析** | `JCValue.unwrapped` / `JCString` | `JCAny` 字段 + 模型 / 集合类型属性 |
+| 6 | 目标是 `JCAny` | 原样接收任何类型 | — | `JCAny` 字段 |
+| 7 | 数字的 Int/Double 区分 | 内部精确区分；`rawValue` 优先给 `Int` | `JCValue` | `JCAny` 字段 |
 
-验证结果：
+**规则 5 对模型、集合类型属性怎么落地**（`Sources/JSONCodable/Decoding/JCString.swift`）：
+
+值是字符串化的 JSON 时，`JCString` 把它取出来、用调用方那个 decoder（通过解码作用域）二次解析后再解。
+
+| 场景 | 做法 |
+|---|---|
+| 值是字符串化的 JSON | `singleValueContainer()` 取出字符串 -> 二次解析 -> 再解 |
+
+**规则 3 / 4 不转换**（用户定，内层 `JCAny` 与外层一致）：目标是对象、实际是数组；
+目标是数组、实际是单个值 —— 按类型不符处理：用属性初始值，必填字段抛 `DecodingError`。
+初值是用户选择的兜底行为，也就是库最终的选择。
+`JCAny.arrayValue` / `objectValue` 也严格匹配：不是数组 / 对象就返回 `nil`。
+
+### 6.5.7.2 字符串化 JSON 的策略保真
+
+字符串化 JSON 的二次解析必须**沿用调用方的 decoder 策略** —— 否则：
+
+| 调用方配置 | 丢策略后的表现 |
+|---|---|
+| `dateDecodingStrategy = .iso8601` | 默认 `.deferredToDate`（期待数字）→ ISO 字符串解不出来 → 日期**静默**退回默认值 |
+| `keyDecodingStrategy = .convertFromSnakeCase` | 默认 `.useDefaultKeys` → snake_case 的 key 找不到 → 字段**静默**用默认值 |
+
+**解码作用域** —— `JCDecodeScope`
+库自己的入口点（`decode(_:from:collector:)` / `decode(_:fromString:)` / `decode(_:from:atPath:collector:)`
+/ `Decodable.decode(from:using:)` 等）把源 `JSONDecoder` 实例记进线程局部作用域，
+二次解析用的 decoder 按它的策略配出来 —— 精确、无反射开销。
+
+**标准 `JSONDecoder().decode(_:from:)` 进不了作用域**：它不经过库的入口点，拿不到源 decoder。
+这时字符串化字段的二次解析只能用默认 decoder —— **日期 / snake_case 会退回默认行为**。
+这是已知限制：**不做运行时反射**（见 §2.2 非目标）。需要策略保真就走库的入口点。
+
+**顶层就是字符串**（整个响应体被做成 `"{\"orders\":[...]}"`）—— 原生 `decode(_:from:)` 直接 `typeMismatch`。
+库提供顶层方法：
+
+```swift
+// 响应体是 Data 或 String 都有重载
+let page = try JSONDecoder().decode(Page.self, fromString: data)
+let page = try JSONDecoder().decode(Page.self, fromString: text)
+```
+
+- 先取出顶层字符串，再用**同一个 decoder** 解一次 —— 策略不丢
+- 顶层不是字符串时抛 `DecodingError.typeMismatch`（不做兼容；要兼容由用户自己判断）
+- 对应 `Decodable.decode(fromString:using:)` 便捷方法（Data / String 两个重载）
+
+**日期字段是字符串时推荐用 `@JCFormat`**（如 `@JCFormat(.iso8601)`）：
+它从原始值出发，跟 decoder 的策略完全无关，任何路径都对。
+
+### 6.5.7.1 集合元素逐个解
+
+Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来，整个数组报废，
+连完全没问题的元素也一起丢。对容错库来说太脆。
+
+所以集合走**逐个解**（`Sources/JSONCodable/Decoding/JCElements.swift`）：
+
+| 元素解不出来时 | 兜底 |
+|---|---|
+| 元素是模型 | 模型自己的容错（字段缺失用初始值） |
+| 元素类型漂移（`5` -> `"5"`、`"18"` -> `18`） | 强转成元素类型（`JCCoercible`） |
+| 元素是枚举且原始值类型不对（`"1"` -> `.alipay`） | 按原始值重建（`RawRepresentable` 特化重载） |
+| 都不行 | **跳过这个元素**，其余照常拿 |
+
+**元素类型是泛型参数，编译期拿不到具体类型**，所以标量靠运行时的 `JCCoercible` 判定，
+枚举靠 `RawRepresentable` 特化重载（编译期分派）—— 两条路都要。
+
+**流程顺序**（`jcDecodeArrayValue`）：
+
+1. 快路径 —— 整个数组一次解完（干净数据走这里，不逐个开容器）
+2. 逐元素解 —— 值是数组就按「列表」理解，坏元素跳过、整组不报废
+3. 字符串化 JSON —— 最后再试这个
+
+**覆盖的入口**：标准路径（`jcDecodeValue`）、别名路径（`jcDecodeAlias`）、必填路径（`jcDecodeRequired`），
+三者都有「集合特化」的重载版本。
+
+验证结果（`Tests/JSONCodableTests/JCStringTests.swift`）：
 
 ```
-规则3 数组目标收到对象 -> list.count = 1
-规则2 对象目标收到数组 -> extra = ["k": "v"]
-规则5 字符串化JSON     -> data = {"a": 1}
-null -> data.isNull = true, extra = [:]
-缺 key -> data.isNull = true
+值是字符串化的 JSON     -> address.city == "X"
+目标对象收到数组        -> address.city == ""     （不强转，用默认值）
+目标数组收到单个对象    -> houses.isEmpty          （不强转，用默认值）
+必填字段收到数组        -> 抛 DecodingError
+集合元素                -> houses.count == 1
+别名指向字符串化 JSON   -> 生效
+```
+
+集合元素的容错（`Tests/JSONCodableTests/JCElementTests.swift`）：
+
+```
+一个元素坏掉       -> 好元素照常拿（count = 1，不再整组报废）
+数字强转成字符串   -> names == ["5", "ok"]
+字符串强转成数字   -> numbers == [18, 7]
+枚举按原始值重建   -> channels == [.alipay, .wechat]
+枚举收到单个值     -> channels.isEmpty（单个值不包成 1 元素数组）
+全部元素都坏       -> 降级为空集合（必填字段抛错）
 ```
 
 ### 6.5.8 性能
@@ -1019,6 +1107,12 @@ init(from decoder: Decoder) throws {
 
 `@JCAlias` 保留的唯一理由：**这是 Foundation 做不到、而真实接口又需要的**。
 
+> **key 匹配是精确的**：除了 `@JCAlias`，库**不做任何隐式多 key 匹配** ——
+> 不自动转 snake_case、不做大小写不敏感。
+> 命名风格转换交给 Foundation 的策略（用户自己配）；需要多个候选 key 就用 `@JCAlias` 显式声明。
+> 原因：隐式多 key 匹配会引入二义性（`createdAt` 和 `created_at` 同时存在时谁优先？），
+> 还会「猜」错命名风格。精确匹配 + 显式声明，行为可预期。
+
 ### 7.7 `@JCAlias` 设计
 
 ```swift
@@ -1051,8 +1145,8 @@ struct User: Codable {
 ```swift
 extension User {
     init(from decoder: Decoder) throws {
-        ReportScope.pushModel("User")
-        defer { ReportScope.popModel() }
+        JCDecodeScope.pushModel("User")
+        defer { JCDecodeScope.popModel() }
         let c = try decoder.container(keyedBy: CodingKeys.self)
 
         self.id = c.jcDecodeString(forKey: .id)
@@ -1908,7 +2002,14 @@ let users = [User].decode(atPath: "data.list", from: data)
 
 ```swift
 extension JSONDecoder {
-    func decode<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String, collector: ReportCollector? = nil) throws -> T {
+        try JCDecodeScope.with(self, collector: collector) {
+            try decodeAtPath(type, from: data, atPath: path)
+        }
+    }
+
+    /// 按路径取子树的实际实现（不套报告作用域）
+    private func decodeAtPath<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String) throws -> T {
         let comps = path.split(separator: ".").map(String.init)
         guard !comps.isEmpty else { throw ... }
 
@@ -1934,6 +2035,10 @@ private struct JCRootProbe: Decodable {
     init(from decoder: Decoder) throws { self.decoder = decoder }
 }
 ```
+
+**解码作用域**：整个下钻过程套在 `JCDecodeScope.with(self, collector: collector)` 里 ——
+包装层场景（`{"code":0,"data":{...}}`）也能拿到逐字段报告，和普通解码一致。
+不传 `collector` 时行为与没有报告功能时完全一致。
 
 **为什么不用"先转成字典再取"**：
 
@@ -2018,7 +2123,10 @@ JSONCodable/
 │   │   ├── Decoding/
 │   │   │   ├── JCCoerce.swift          # 类型强转链
 │   │   │   ├── JCDecode.swift          # KeyedDecodingContainer 扩展（含诊断记录）
-│   │   │   └── JCPath.swift            # designatedPath（superDecoder 下钻）
+│   │   │   ├── JCPath.swift            # designatedPath（superDecoder 下钻）
+│   │   │   ├── JCString.swift          # 字符串输入的解码入口（fromString / jsonString）
+│   │   │   ├── JCElements.swift        # 集合元素逐个解 + 标量强转协议
+│   │   │   └── JCDecodeScope.swift     # 解码作用域（报告收集 + 沿用调用方 decoder 的策略）
 │   │   ├── Format/
 │   │   │   ├── JCFormat.swift          # 格式描述 + .custom
 │   │   │   └── JCFastDate.swift        # 手写日期解析（快 300×）

@@ -6,13 +6,6 @@
 //
 // ============================================================================
 // 格式化
-//
-// 三类：
-//   1. 内置日期格式（7 个）
-//   2. 数值 / Base64（2 个）
-//   3. `.custom(转换器)` —— 任意自定义（金额等）
-//
-// `Sendable` 是必须的：宏会把它提升成 `static let`。
 // ============================================================================
 
 import Foundation
@@ -71,7 +64,7 @@ extension JCFormat {
         JCFormat(.timestampMillis)
     }
     
-    /// 任意 DateFormatter 格式；常见布局会自动走手写快速解析
+    /// 任意 `DateFormatter` 格式
     public static func date(_ format: String) -> JCFormat {
         switch format {
         case "yyyy-MM-dd":

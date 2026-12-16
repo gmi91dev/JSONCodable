@@ -164,6 +164,47 @@ struct IntegerTypes: Codable {
 }
 
 // ============================================================================
+// key 匹配：精确匹配，多候选只靠 @JCAlias
+//
+// 库不做任何隐式多 key 匹配 —— 不自动转 snake_case、不做大小写不敏感。
+// 命名风格转换交给 Foundation 的 keyDecodingStrategy（用户自己配），
+// 需要多个候选 key 就用 @JCAlias 显式声明。
+// ============================================================================
+
+@JCCodable
+struct ExactKeyModel: Codable {
+    var createdAt: String = ""
+}
+
+@JCCodable
+struct AliasedExactKeyModel: Codable {
+    @JCAlias("created_at")
+    var createdAt: String = ""
+}
+
+@Test func key精确匹配_不自动转snake_case() throws {
+    let m = try JSONDecoder().decode(ExactKeyModel.self, from: Data(#"{"created_at":"x"}"#.utf8))
+    #expect(m.createdAt == "")
+}
+
+@Test func key精确匹配_不做大小写不敏感() throws {
+    let m = try JSONDecoder().decode(ExactKeyModel.self, from: Data(#"{"CREATEDAT":"x"}"#.utf8))
+    #expect(m.createdAt == "")
+}
+
+@Test func 配了keyDecodingStrategy就按它的来() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let m = try decoder.decode(ExactKeyModel.self, from: Data(#"{"created_at":"x"}"#.utf8))
+    #expect(m.createdAt == "x")
+}
+
+@Test func 需要多候选key用JCAlias声明() throws {
+    let m = try JSONDecoder().decode(AliasedExactKeyModel.self, from: Data(#"{"created_at":"x"}"#.utf8))
+    #expect(m.createdAt == "x")
+}
+
+// ============================================================================
 // public 模型（跨模块使用场景）
 // ============================================================================
 

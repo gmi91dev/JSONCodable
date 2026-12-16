@@ -34,15 +34,16 @@ struct AnyModel: Codable {
     #expect(m.map.isEmpty)
 }
 
-@Test func JCAny_目标数组收到单值包成数组() throws {
+@Test func JCAny_目标数组收到单值_不强转() throws {
+    // 严格匹配：单个值不包成 1 元素数组
     let m = try JSONDecoder().decode(AnyModel.self, from: Data("{\"list\":1}".utf8))
-    #expect(m.list.count == 1)
-    #expect(m.list.first?.intValue == 1)
+    #expect(m.list.isEmpty)
 }
 
-@Test func JCAny_目标对象收到数组取第一个对象() throws {
+@Test func JCAny_目标对象收到数组_不强转() throws {
+    // 严格匹配：数组不取第一个对象
     let m = try JSONDecoder().decode(AnyModel.self, from: Data("{\"map\":[{\"k\":\"v\"}]}".utf8))
-    #expect(m.map["k"]?.stringValue == "v")
+    #expect(m.map.isEmpty)
 }
 
 @Test func JCAny_字符串化的JSON二次解析() throws {

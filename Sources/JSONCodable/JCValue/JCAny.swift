@@ -5,11 +5,7 @@
 //  Created by gmi91 on 2026/12/14.
 //
 // ============================================================================
-// 系统Any的替代
-//
-// 为什么不用系统的 `Any`：
-//   Foundation 的 `Any` 会被 NSNumber 污染 —— 后端发 `true`，`value as? Int` 拿到 1。
-//   `JCAny` 内部用 `JCValue` 精确区分 int / double / bool，访问器不会串味。
+// 任意 JSON 值（系统 Any 的替代）
 // ============================================================================
 
 import Foundation
@@ -109,8 +105,7 @@ extension JCAny {
         storage.stringValue
     }
     
-    /// 整数取值。
-    /// - 注意：`Double` 会**截断**（19.9 -> 19）。不能丢精度的场景请判断 `storage`。
+    /// 整数取值
     public var intValue: Int? {
         guard let v = storage.intValue else { return nil }
         return Int(v)
@@ -120,25 +115,18 @@ extension JCAny {
         storage.doubleValue
     }
     
-    /// 数组（单值会自动包成 1 元素数组）
-    ///
-    /// ⚠️ 值是「字符串化的 JSON」时会二次解析（与 `jcDecodeAnyArray` 一致）。
+    /// 数组；不是数组时返回 nil
     public var arrayValue: [JCAny]? {
         let unwrapped = storage.unwrapped
-        guard case .array = unwrapped else {
-            if unwrapped.isNull { return [] }
-            return [JCAny(unwrapped)]
-        }
+        guard case .array = unwrapped else { return nil }
         return unwrapped.asArray.map(JCAny.init)
     }
     
-    /// 对象（数组会自动取第一个元素）
-    ///
-    /// ⚠️ 值是「字符串化的 JSON」时会二次解析（与 `jcDecodeAnyObject` 一致）。
+    /// 对象；不是对象时返回 nil
     public var objectValue: [String: JCAny]? {
         let unwrapped = storage.unwrapped
-        let o = unwrapped.asObject
-        return o.isEmpty && !unwrapped.isObjectLike ? nil : o.mapValues(JCAny.init)
+        guard case .object = unwrapped else { return nil }
+        return unwrapped.asObject.mapValues(JCAny.init)
     }
     
     /// 原始数据类型：提供 Foundation 原生类型

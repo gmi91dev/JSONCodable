@@ -5,12 +5,7 @@
 //  Created by gmi91 on 2026/12/14.
 //
 // ============================================================================
-// 任意 JSON 值的内部表示（internal，不对外）
-//
-// 设计要点：
-//   1. int / double 分开存 —— 精确区分 1 和 1.0，不依赖 NSNumber 的模糊判定
-//   2. 通过 `Decoder` 构建（不是 `Any`）—— 彻底避开 NSNumber 桥接污染
-//   3. Hashable / Sendable —— 可做字典键、可跨并发域
+// 任意 JSON 值的内部表示
 // ============================================================================
 
 import Foundation
@@ -48,16 +43,14 @@ enum JCValue: Hashable, Equatable, Sendable {
 // MARK: - Encodable & Decodable
 extension JCValue: Decodable, Encodable {
     
-    /// 跳过一个解不了的元素（UnkeyedDecodingContainer 必须前进）
+    /// 跳过一个解不了的元素
     struct JCAnySkip: Decodable {
         init(from decoder: Decoder) throws {}
     }
     
     // ── 解码：三层容器试探 ──
     //
-    // 顺序说明：String 优先（小字段实测快 21%），随后 Int64 / Double / Bool。
-    // 每次都靠 `try?` 试探，失败的尝试会产生 DecodingError（有成本），
-    // 但这是标准 Decoder 下唯一能"取原始值"的方式。
+    // 顺序：String 优先，随后 Int64 / Double / Bool。
     init(from decoder: any Decoder) throws {
         // 1) 单值：String / Int64 / Double / Bool
         if let c = try? decoder.singleValueContainer() {
@@ -211,11 +204,10 @@ extension JCValue {
 
 // MARK: - 容错和诊断
 extension JCValue {
-    /// 目标数组但收到单个值 -> 包成 1 元素数组
+    /// 数组值；不是数组时返回空数组
     var asArray: [JCValue] {
         if case .array(let v) = self { return v }
-        if isNull { return [] }
-        return [self]
+        return []
     }
     
     var isObjectLike: Bool {
@@ -228,36 +220,9 @@ extension JCValue {
         return false
     }
     
-    /// 诊断里用的可读文本（截断到 40 字符）
-    var debugText: String {
-        let full: String
-        switch self {
-        case .null:
-            full = "null"
-        case .bool(let v):
-            full = String(v)
-        case .int(let v):
-            full = String(v)
-        case .double(let v):
-            full = JCValue.formatDouble(v)
-        case .string(let v):
-            full = "\"\(v)\""
-        case .array(let v):
-            full = "[\(v.count) items]"
-        case .object(let v):
-            full = "{\(v.keys.sorted().joined(separator: ","))}"
-        }
-        return full.count > 40 ? String(full.prefix(40)) + "…" : full
-    }
-    
-    /// 目标对象但收到数组 -> 取第一个元素
+    /// 对象值；不是对象时返回空字典
     var asObject: [String: JCValue] {
         if case .object(let v) = self { return v }
-        if case .array(let v) = self {
-            for e in v {
-                if case .object(let o) = e { return o }
-            }
-        }
         return [:]
     }
     
@@ -267,11 +232,8 @@ extension JCValue {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.hasPrefix("{") || t.hasPrefix("[") else { return self }
         guard let data = t.data(using: .utf8) else { return self }
-        return (try? JCValue.unwrapDecoder.decode(JCValue.self, from: data)) ?? self
+        return (try? JCStringDecoder.shared.decode(JCValue.self, from: data)) ?? self
     }
 
-    /// 二次解析用的 decoder（复用，别每次 new 一个）
-    ///
-    /// `JSONDecoder` 是 `Sendable` 且线程安全（配置完就不再改），全局共用一个。
-    private static let unwrapDecoder = JSONDecoder()
+    /// 二次解析用的 decoder
 }

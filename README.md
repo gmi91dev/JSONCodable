@@ -28,6 +28,7 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 | | |
 |---|---|
 | **容错解码** | 缺 key / null / 类型漂移 / 非法枚举 → 属性初始值 |
+| **集合容错** | 逐个解集合元素 —— 一个元素坏掉只跳过它，不让整组报废；元素照样强转 |
 | **必填字段** | 无初始值的属性 → 按原因抛 `keyNotFound` / `valueNotFound` / `typeMismatch` |
 | **枚举零配置** | String / Int 枚举、`RawRepresentable` 结构体，自动转换原始值 |
 | **格式化** | `@JCFormat` 9 个内置格式 + `.custom(转换器)`；日期手写解析（快两个数量级） |
@@ -38,6 +39,7 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 | **解码报告** | 一次解码后拿到「每个字段拿到了什么值、怎么处理的」，排版好的文本直接打印 |
 | **双向转换** | 解码与编码对称，格式化与转换器两个方向都生效 |
 | **嵌套路径提取** | `User.decode(atPath: "data.user", from: data)` |
+| **字符串化 JSON** | 字段级自动二次解析；顶层字符串用 `decode(_:fromString:)`，策略不丢 |
 | **性能** | 干净数据与原生 `Codable` 基本持平 |
 
 ---

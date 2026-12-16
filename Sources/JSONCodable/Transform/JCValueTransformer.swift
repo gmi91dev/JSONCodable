@@ -6,9 +6,6 @@
 //
 // ============================================================================
 // 值转换器协议
-//
-// `Sendable` 是必须的：宏会把转换器提升成 `static let`，
-// 这要求转换器**无状态**（或自己加锁）。故意保留这个约束。
 // ============================================================================
 
 import Foundation
@@ -60,7 +57,7 @@ public struct JCDataTransformer: JCValueTransformer {
     }
 }
 
-/// 自定义闭包对（转换器写成 struct 太啰嗦时用）
+/// 自定义闭包对
 public struct JCClosureTransformer<From, To>: JCValueTransformer, @unchecked Sendable {
     private let fromJSON: @Sendable (JCAny) -> From?
     private let toJSON: @Sendable (From) -> JCAny?

@@ -5,24 +5,7 @@
 //  Created by gmi91 on 2026/12/14.
 //
 // ============================================================================
-// 核心内容
-//
-// 输入：
-//     @JCCodable
-//     struct Person: Codable {
-//         var name: String = ""
-//         @JCFormat(.iso8601) var createdAt: Date = .init()
-//         @JCIgnored var cache: [String: Any] = [:]
-//         var id: String                       // 无初始值 = 必填
-//         mutating func didFinishMapping() { ... }
-//     }
-//
-// 输出（extension）：
-//     extension Person {
-//         enum CodingKeys: String, CodingKey { case name, createdAt, id }
-//         init(from decoder: Decoder) throws { ... }
-//         func encode(to encoder: Encoder) throws { ... }   // 有 @JCFormat 且声明 Codable 时
-//     }
+// 核心宏：为类型生成容错的 init(from:) / encode(to:) / CodingKeys
 // ============================================================================
 
 import Foundation
@@ -77,9 +60,6 @@ public struct JCCodableMacro: ExtensionMacro {
         }
 
         // 没声明协议就没有解码/编码能力
-        //
-        // ⚠️ 之前是完全静默的：宏只生成一个没人用的 CodingKeys，
-        //    用户要等到调用 decode 时才发现类型不满足协议。
         if !wantsDecodable && !wantsEncodableFromProtocol {
             context.diagnose(Diagnostic(node: Syntax(declaration),
                                         message: MacroExpansionWarningMessage(
@@ -200,8 +180,8 @@ extension JCCodableMacro {
 
         return """
             init(from decoder: Decoder) throws {
-                ReportScope.pushModel("\(typeName)")
-                defer { ReportScope.popModel() }
+                JCDecodeScope.pushModel("\(typeName)")
+                defer { JCDecodeScope.popModel() }
                 let c = try decoder.container(keyedBy: CodingKeys.self)
         \(body)
             }
@@ -276,11 +256,7 @@ extension JCCodableMacro {
 // MARK: - 访问级别
 extension JCCodableMacro {
 
-    /// extension 的访问级别：跟类型走
-    ///
-    /// ⚠️ public 类型的协议 witness 必须 public，否则编译器报
-    ///    "initializer 'init(from:)' must be declared public"
-    ///    （普通模块里必现；测试 target 编译带 `-enable-testing`，反而看不出来）。
+    /// extension 的访问级别：跟类型走（public 类型的协议 witness 必须 public）
     private static func accessLevel(of declaration: some DeclGroupSyntax) -> String {
         for modifier in declaration.modifiers {
             switch modifier.name.tokenKind {
@@ -300,10 +276,7 @@ extension JCCodableMacro {
 // MARK: - 格式常量
 extension JCCodableMacro {
 
-    /// `@JCFormat` 的常量：提升成 `static let`，**构造只发生一次**
-    ///
-    /// ⚠️ 不提升的话，每次编解码都会重新构造一次 `JCFormat`
-    ///    （`.custom(X())` 还会连转换器实例一起重建）。
+    /// `@JCFormat` 的常量：提升成 `static let`
     private static func formatConstantsDecl(_ props: [ClassifiedProperty]) -> String {
         let lines = props.compactMap { p -> String? in
             guard let fmt = p.formatExpr else { return nil }
@@ -316,8 +289,6 @@ extension JCCodableMacro {
     }
 
     /// 格式常量的名字：jcFmt<属性名>（如 jcFmtCreatedAt）
-    ///
-    /// 名字取决于用户的属性名，宏声明用 `names: arbitrary` 覆盖。
     private static func formatConstantName(_ p: ClassifiedProperty) -> String {
         let name = p.name
         return "jcFmt" + name.prefix(1).uppercased() + String(name.dropFirst())
