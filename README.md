@@ -29,7 +29,8 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 |---|---|
 | **容错解码** | 缺 key / null / 类型漂移 / 非法枚举 → 属性初始值 |
 | **强转是扩展功能** | 默认**不**强转（类型不符按类型不符处理）；`@JCCoerce(.scalar)` 逐属性开启，规则可自定义 |
-| **集合容错** | 逐个解集合元素 —— 一个元素坏掉只跳过它，不让整组报废 |
+| **集合容错** | 集合 / 字典里有内容坏掉 → 整体降级（默认值，没有就用空值），不悄悄丢掉一部分 |
+| **字典 key** | `String` 与 `Int` 两种 key 都支持（原生只支持这两种） |
 | **必填字段** | 无初始值的属性 → 按原因抛 `keyNotFound` / `valueNotFound` / `typeMismatch` |
 | **枚举零配置** | String / Int 枚举、`RawRepresentable` 结构体，自动转换原始值 |
 | **格式化** | `@JCFormat` 9 个内置格式 + `.custom(转换器)`；日期手写解析（快两个数量级） |
@@ -37,7 +38,7 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 | **字段排除** | `@JCIgnored`，被排除的属性不需要是 `Codable` |
 | **解码回调** | `didFinishMapping()` |
 | **任意 JSON** | `JCAny` —— 精确区分 int / double / bool，避开 `NSNumber` 污染 |
-| **解码报告** | 一次解码后拿到「每个字段拿到了什么值、怎么处理的」，排版好的文本直接打印 |
+| **解码报告** | 一次解码后拿到「每个字段拿到了什么值、怎么处理的」，降级时带错误明细（原始值 / 哪个元素坏了），排版好的文本直接打印 |
 | **双向转换** | 解码与编码对称，格式化与转换器两个方向都生效 |
 | **嵌套路径提取** | `JCDecoder().decode(User.self, atPath: "data.user", from: data)` |
 | **统一入口** | `JCDecoder` —— decoder + 收集器 + 路径 收在一处；不对 `JSONDecoder` 做扩展 |
@@ -182,16 +183,21 @@ let user = try JCDecoder().decode(User.self, atPath: "data.user", from: data)
 
 ```swift
 let report = ReportCollector(level: .info)
-let person = try JSONDecoder().decode(Person.self, from: data, collector: report)
+let person = try JCDecoder(collector: report).decode(Person.self, from: data)
 print(report.summary)
 ```
 
 ```
-[JSONCodable] Person — 3 个字段，2 处降级
-  ✅ name    = "Tom"       ← 原样取到
-  🔧 age     = 18          ← 从 String 强转
-  ⚠️ email   = ""          ← key 缺失，用默认值兜底
+[JSONCodable] Person — 4 个字段，3 处降级
+  ✅ name    = Tom        ← 原样取到
+  ❌ age     = 0          ← 类型不对，无法转换，用默认值兜底
+       ↳ 原值 "18"（String）
+  ⚠️ email   =            ← key 缺失，用默认值兜底
+  ❌ tags    = []         ← 有内容解不出来，用默认值兜底
+       ↳ 第 2 个元素：类型不对，期望 String
 ```
+
+字段路径是 JSON 里的实际路径，集合元素带下标（`houses[0].city`）。
 
 ---
 

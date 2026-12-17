@@ -24,6 +24,8 @@ extension Decoder {
         _ aliases: [String],
         _ body: (KeyedDecodingContainer<JCDynamicKey>, JCDynamicKey) throws -> T?
     ) -> T? {
+        // 上一次残留的命中 key 先清掉
+        JCDecodeScope.setPendingAliasKey(nil)
         guard !aliases.isEmpty, let root = jcDynamic() else { return nil }
 
         for alias in aliases {
@@ -48,7 +50,11 @@ extension Decoder {
                   let k = JCDynamicKey(stringValue: last) else { continue }
 
             // 值是 null 时 decodeIfPresent 返回 nil -> 继续试下一个别名
-            if let v = try? body(c, k) { return v }
+            if let v = try? body(c, k) {
+                // 记下命中的是哪个别名 —— 报告路径用它，不用标准 key
+                JCDecodeScope.setPendingAliasKey(alias)
+                return v
+            }
         }
         return nil
     }
@@ -143,7 +149,10 @@ extension Decoder {
     @_disfavoredOverload
     public func jcDecodeAlias<T: Decodable>(_ type: T.Type, aliases: [String], coercion: JCCoercion? = nil) -> T? {
         jcFirstAlias(aliases) { c, k in
+            let mark = JCDecodeScope.recordCount
             if let v = try? c.decodeIfPresent(type, forKey: k) { return v }
+            // 解失败时它可能已经记下了一部分字段 —— 那些记录不算数
+            JCDecodeScope.rollbackRecords(to: mark)
             guard let rule = coercion else { return nil }
             if rule.allowsStringified {
                 guard let sub = try? c.superDecoder(forKey: k) else { return nil }
@@ -156,30 +165,74 @@ extension Decoder {
 
     /// 集合特化：元素为任意 Decodable 类型的数组
     public func jcDecodeAlias<Element: Decodable>(_ type: [Element].Type, aliases: [String], coercion: JCCoercion? = nil) -> [Element]? {
-        jcFirstAlias(aliases) { c, k in
-            c.jcDecodeArrayValue([Element].self, forKey: k, coercion: coercion)?.value
+        jcAliasOutcome(type, aliases: aliases) { c, k in
+            c.jcDecodeArrayValue([Element].self, forKey: k, coercion: coercion)
         }
     }
 
     /// 集合特化：可选数组（`[Element]?`）
     public func jcDecodeAlias<Element: Decodable>(_ type: Optional<[Element]>.Type, aliases: [String], coercion: JCCoercion? = nil) -> [Element]? {
-        jcFirstAlias(aliases) { c, k in
-            c.jcDecodeArrayValue([Element].self, forKey: k, coercion: coercion)?.value
+        jcAliasOutcome([Element].self, aliases: aliases) { c, k in
+            c.jcDecodeArrayValue([Element].self, forKey: k, coercion: coercion)
         }
     }
 
     /// 字典特化：值为任意 Decodable 类型
     public func jcDecodeAlias<Value: Decodable>(_ type: [String: Value].Type, aliases: [String], coercion: JCCoercion? = nil) -> [String: Value]? {
-        jcFirstAlias(aliases) { c, k in
-            c.jcDecodeDictionaryValue([String: Value].self, forKey: k, coercion: coercion)?.value
+        jcAliasOutcome(type, aliases: aliases) { c, k in
+            c.jcDecodeDictionaryValue([String: Value].self, forKey: k, coercion: coercion, keyConverter: { $0 })
         }
     }
 
     /// 字典特化：可选字典（`[String: Value]?`）
     public func jcDecodeAlias<Value: Decodable>(_ type: Optional<[String: Value]>.Type, aliases: [String], coercion: JCCoercion? = nil) -> [String: Value]? {
-        jcFirstAlias(aliases) { c, k in
-            c.jcDecodeDictionaryValue([String: Value].self, forKey: k, coercion: coercion)?.value
+        jcAliasOutcome([String: Value].self, aliases: aliases) { c, k in
+            c.jcDecodeDictionaryValue([String: Value].self, forKey: k, coercion: coercion, keyConverter: { $0 })
         }
+    }
+
+    /// 字典特化：key 是 Int
+    public func jcDecodeAlias<Value: Decodable>(_ type: [Int: Value].Type, aliases: [String], coercion: JCCoercion? = nil) -> [Int: Value]? {
+        jcAliasOutcome(type, aliases: aliases) { c, k in
+            c.jcDecodeDictionaryValue([Int: Value].self, forKey: k, coercion: coercion, keyConverter: { Int($0) })
+        }
+    }
+
+    /// 字典特化：可选字典，key 是 Int
+    public func jcDecodeAlias<Value: Decodable>(_ type: Optional<[Int: Value]>.Type, aliases: [String], coercion: JCCoercion? = nil) -> [Int: Value]? {
+        jcAliasOutcome([Int: Value].self, aliases: aliases) { c, k in
+            c.jcDecodeDictionaryValue([Int: Value].self, forKey: k, coercion: coercion, keyConverter: { Int($0) })
+        }
+    }
+
+    /// 别名路径的集合 / 字典解码
+    ///
+    /// - Parameters:
+    ///   - type: 目标类型
+    ///   - aliases: 候选 key
+    ///   - decode: 用候选 key 解一次
+    /// - Returns: 解出来的值；内容有问题时返回 `nil`，原因挂在明细里（属性级记录时取走）
+    private func jcAliasOutcome<T>(
+        _ type: T.Type,
+        aliases: [String],
+        decode: (KeyedDecodingContainer<JCDynamicKey>, JCDynamicKey) -> JCDecodeOutcome<T>
+    ) -> T? {
+        var invalidDetail: String?
+        let result = jcFirstAlias(aliases) { c, k in
+            switch decode(c, k) {
+            case .success(let value, _, _):
+                invalidDetail = nil
+                return value
+            case .failure(.invalidItems(let detail)):
+                // 别名命中了，但内容有问题 —— 记下原因，属性级记录时用
+                invalidDetail = detail
+                return nil
+            case .failure(.notDecoded):
+                return nil
+            }
+        }
+        JCDecodeScope.setPendingDetail(invalidDetail)
+        return result
     }
 
     /// 枚举特化：可选枚举（`E?`）

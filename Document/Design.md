@@ -504,8 +504,9 @@ public struct FieldReport: CustomStringConvertible {
     public let propertyName: String
     public let value: Any?              // 解码后的实际取值
     public let type: HandlingType        // 处理方式
+    public let detail: String?           // 错误明细（原始值 / 哪个元素坏了）
     public let modelName: String         // 归属模型（最内层）
-    public let codingPath: [String]      // 嵌套路径
+    public let codingPath: [String]      // JSON 路径（数组元素带下标）
 
     public enum HandlingType: Sendable, Equatable {
         case origin                          // 原样取到
@@ -513,7 +514,7 @@ public struct FieldReport: CustomStringConvertible {
         case coerced(from: String)            // 强转来的
         case fallback(FallbackType)           // 用默认值兜底
         public enum FallbackType: String {
-            case missingKey, nullValue, invalidEnum, typeMismatch
+            case missingKey, nullValue, invalidEnum, typeMismatch, invalidItems
         }
     }
     public var isProblem: Bool { type != .origin }
@@ -570,14 +571,18 @@ init(from decoder: Decoder) throws {
 ### 6.6 排版
 
 ```
-[JSONCodable] Person — 3 个字段，2 处降级
-  ✅ name    = "Tom"       ← 原样取到
-  🔧 age     = 18          ← 从 String 强转
-  ⚠️ email   = ""          ← key 缺失，用默认值兜底
+[JSONCodable] Person — 4 个字段，3 处降级
+  ✅ name    = Tom        ← 原样取到
+  ❌ age     = 0          ← 类型不对，无法转换，用默认值兜底
+       ↳ 原值 "18"（String）
+  ⚠️ email   =            ← key 缺失，用默认值兜底
+  ❌ tags    = []         ← 有内容解不出来，用默认值兜底
+       ↳ 第 2 个元素：类型不对，期望 String
 ```
 
 - 列宽按内容动态对齐；值超长截断到 40 字符。
-- 嵌套字段显示完整路径（模型名 + 字段名）。
+- 嵌套字段显示完整路径（**JSON 路径** + 字段名，数组元素带下标：`houses[1].zip`）。
+- 降级时带错误明细（`↳` 开头）：原始值、哪个元素 / 哪个 key 坏了。
 
 ### 6.7 实测
 
@@ -743,9 +748,9 @@ response.extra.mapValues(\.rawValue)
 
 适用范围：`JCAny` 字段和带 `@JCFormat` 的字段**不吃** `@JCCoerce` ——
 前者本来就是「任意 JSON」，后者的转换由格式决定。
-**集合不做强转**：元素类型对不上就跳过那个元素。
+**集合不做强转**：元素类型对不上就算这个元素坏掉，整个集合降级（见 6.5.7.2）。
 
-### 6.5.7.2 字符串化 JSON 的策略保真
+### 6.5.7.1 字符串化 JSON 的策略保真
 
 字符串化 JSON 的二次解析必须**沿用调用方的 decoder 策略** —— 否则：
 
@@ -782,31 +787,44 @@ let page = try JCDecoder(decoder: decoder).decode(Page.self, from: data)
 **日期字段是字符串时推荐用 `@JCFormat`**（如 `@JCFormat(.iso8601)`）：
 它从原始值出发，跟 decoder 的策略完全无关，任何路径都对。
 
-### 6.5.7.1 集合元素逐个解
+### 6.5.7.2 集合里有内容坏掉
 
 Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来，整个数组报废，
-连完全没问题的元素也一起丢。对容错库来说太脆。
+连完全没问题的元素也一起丢。
 
-所以集合走**逐个解**（`Sources/JSONCodable/Decoding/JCElements.swift`）：
+但**跳过坏元素**同样有问题：一个 key 有问题就说明这条数据有问题，
+悄悄丢掉一部分等于把坏数据洗成半条好数据。所以本库的做法是：
+
+**有内容坏掉 → 整个集合降级，并在报告里记明是哪个元素、为什么**
+（`Sources/JSONCodable/Decoding/JCElements.swift`）。
 
 | 元素解不出来时 | 兜底 |
 |---|---|
-| 元素是模型 | 模型自己的容错（字段缺失用初始值） |
-| 元素类型漂移（`5` -> `"5"`、`"18"` -> `18`） | **不做强转**，跳过这个元素 |
-| 元素是枚举且原始值类型不对（`"1"` -> `.alipay`） | 按原始值重建（`RawRepresentable` 特化重载） |
-| 都不行 | **跳过这个元素**，其余照常拿 |
+| 元素是模型 | 模型自己的容错（字段缺失用初始值）—— 元素本身算解出来了 |
+| 元素类型漂移（`5` -> `"5"`） | **不做强转**，这个元素算坏 |
+| 元素是枚举且原始值类型不对（`"1"` -> `.alipay`） | **不做强转**，这个元素算坏 |
+| 都不行 | 这个元素算坏 |
 
-**元素类型是泛型参数，编译期拿不到具体类型**，所以标量靠运行时的 `JCCoercible` 判定，
-枚举靠 `RawRepresentable` 特化重载（编译期分派）—— 两条路都要。
+**集合不做强转**（默认规则）：元素直接用 `Element(from:)` 解，解不出来就算坏。
+元素类型是泛型参数、编译期拿不到具体类型，所以强转在集合里也不做 ——
+要转换的元素得由元素自己的模型声明。
 
 **流程顺序**（`jcDecodeArrayValue`）：
 
 1. 快路径 —— 整个数组一次解完（干净数据走这里，不逐个开容器）
-2. 逐元素解 —— 值是数组就按「列表」理解，坏元素跳过、整组不报废
+2. 逐元素查错 —— 只为找出坏元素（解出来的值不用，坏就是坏）
 3. 字符串化 JSON —— 最后再试这个
+
+**兜底值**：属性有默认值用默认值；没有默认值用空集合（`[]`）；
+可选集合 `[T]?` 兜底为 `nil`。**字段缺失 / 为 null** 是另一回事（那是「没有这个字段」）：
+有默认值用默认值，没有默认值抛错。
 
 **覆盖的入口**：标准路径（`jcDecodeValue`）、别名路径（`jcDecodeAlias`）、必填路径（`jcDecodeRequired`），
 三者都有「集合特化」的重载版本。
+
+**脏记录回滚**：快路径整组解失败时，它可能已经解出了一部分元素并记进了报告 ——
+那些记录不算数（最后采用的是别的路径的结果），要回滚掉，
+否则同一个字段会在报告里出现两次。
 
 验证结果（`Tests/JSONCodableTests/JCStringTests.swift`）：
 
@@ -815,20 +833,119 @@ Foundation 的数组解码是**全有全无**的 —— 一个元素解不出来
 目标对象收到数组        -> address.city == ""     （不强转，用默认值）
 目标数组收到单个对象    -> houses.isEmpty          （不强转，用默认值）
 必填字段收到数组        -> 抛 DecodingError
-集合元素                -> houses.count == 1
 别名指向字符串化 JSON   -> 生效
 ```
 
-集合元素的容错（`Tests/JSONCodableTests/JCElementTests.swift`）：
+集合的容错（`Tests/JSONCodableTests/JCElementTests.swift`）：
 
 ```
-一个元素坏掉       -> 好元素照常拿（count = 1，不再整组报废）
-数字强转成字符串   -> names == ["5", "ok"]
-字符串强转成数字   -> numbers == [18, 7]
-枚举按原始值重建   -> channels == [.alipay, .wechat]
+一个元素坏掉       -> 整个集合降级为默认值（houses.isEmpty）
+数字不强转         -> names.isEmpty（"5" 解不成 String）
+字符串不强转       -> numbers.isEmpty（"18" 解不成 Int）
+枚举不强转         -> channels.isEmpty（"1" 解不成 Int 枚举）
 枚举收到单个值     -> channels.isEmpty（单个值不包成 1 元素数组）
-全部元素都坏       -> 降级为空集合（必填字段抛错）
+必填集合元素全坏   -> 空集合（不抛错；字段缺失才抛）
+快路径失败         -> 不留脏记录（city 不会重复出现）
 ```
+
+### 6.5.7.3 字典里有内容坏掉
+
+字典和集合是同一个毛病、同一套做法。
+
+```json
+{"map": {"a": 1, "b": "2", "c": "xx"}}
+// -> [:] —— "b" 解不成 Int（字典不做强转），整个字典降级
+```
+
+**key 的类型**：Swift 原生的字典只有 `String` 和 `Int` 两种 key 能开箱即用 ——
+其它 key 类型（`Double`、`UInt`、自定义 `CodingKey`）合成 conformance 根本不成立，
+运行时直接报类型不对。所以支持这两种：
+
+| key 类型 | key 怎么来 |
+|---|---|
+| `String` | JSON 里的 key 原样用 |
+| `Int` | JSON 里的 key 字符串转数字；转不了就说明这一项有问题 |
+
+**流程顺序**（`jcDecodeDictionaryValue`）：
+
+1. 快路径 —— 整个字典一次解完（干净数据走这里，不逐个开容器）
+2. 逐项查错 —— 只为找出坏条目（值解不出来、key 转不成）
+3. 字符串化 JSON —— 最后再试这个
+
+**覆盖的入口**：标准路径（`jcDecodeValue`）、别名路径（`jcDecodeAlias`）、必填路径（`jcDecodeRequired`），
+三者都有「字典特化」的重载版本；`String` 与 `Int` 两种 key 各一套。
+
+字典的容错（`Tests/JSONCodableTests/JCElementTests.swift`、`JCDictKeyTests.swift`）：
+
+```
+一个值坏掉         -> 整个字典降级为默认值（map.isEmpty）
+值全是坏的         -> 降级为空字典
+Int key 转不成数字 -> 这一项算坏 -> 整个字典降级
+可选字典缺失       -> nil
+别名指向字典       -> 生效
+```
+
+### 6.5.7.4 报告里的错误明细
+
+坏内容不能只说一句「降级」就完事 —— 得说得清是哪个元素、哪个 key、为什么。
+所以 `FieldReport` 多了一个 `detail`：
+
+```
+❌ age   = 0      ← 类型不对，无法转换，用默认值兜底
+     ↳ 原值 "18"（String）
+❌ tags  = []     ← 有内容解不出来，用默认值兜底
+     ↳ 第 2 个元素：类型不对，期望 String
+❌ map   = [:]    ← 有内容解不出来，用默认值兜底
+     ↳ key 2：类型不对，期望 Int
+     ↳ key "x"：转不成 Int
+```
+
+两类明细：
+
+| 明细 | 从哪来 |
+|---|---|
+| `原值 "18"（String）` | 字段降级 —— 原始值是什么、什么类型（`jcProbe` 已经在手，不额外花钱） |
+| `第 2 个元素：类型不对，期望 String` | 集合降级 —— 哪个元素、为什么（逐个查错时收集） |
+| `key 2：类型不对，期望 Int` | 字典降级 —— 哪个条目、为什么 |
+
+原因的类型是 `HandlingType.fallback(.invalidItems)`（新增的 case）——
+和「类型不符」「key 缺失」区分开，报告里标成错误（❌）而不是警告。
+
+**别名路径的明细怎么传回来**：别名函数只返回「解出来的值」，没有位置放明细，
+所以挂到作用域里（`JCDecodeScope.pendingDetail`），属性级记录时取走。
+
+### 6.5.7.5 报告里的路径用 Foundation 的 codingPath
+
+字段路径要能定位到**具体是哪个** —— 一个集合里有三个同类型元素时，
+「`House.city`」这种路径分不清是哪个元素的。
+
+Foundation 自己的 `codingPath` 就带下标（JSONDecoder 内部本来就在维护）：
+
+```
+House 的 decoder.codingPath = ["houses[idx:-]", "Index 0[idx:0]"]
+House 的 decoder.codingPath = ["houses[idx:-]", "Index 1[idx:1]"]
+```
+
+所以报告的路径**不再自己拼**（以前是用 `JCDecodeScope.modelStack` 拼模型名，
+下标就丢了），改成取容器的 `codingPath`：
+
+| 数据 | 路径 |
+|---|---|
+| 顶层字段 | `name` |
+| 嵌套模型 | `customer.address.city` |
+| 集合元素 | `houses[0].city` |
+| 字典条目 | `map.a` |
+| 别名命中 | `user_id`（命中的 key，不是标准 key） |
+| 嵌套别名 | `address_info.city` |
+| `atPath` 解子树 | `data.order.id`（子树在文档里的位置也带上了） |
+
+**别名命中的 key 怎么传回来**：别名函数只返回「解出来的值」，没有位置放命中的 key，
+所以挂到作用域里（`JCDecodeScope.pendingAlias`），属性级记录时取走。
+挂的时候记下模型栈深度 —— 别名命中的是**嵌套模型**时，那个模型自己的字段记录
+不该被这个 key 带走（它们的路径本来就对）。
+
+模型名还在 `FieldReport.modelName` 里（报告抬头、「归属模型」用），
+路径则是**JSON 里的实际路径** —— 比模型名更能定位问题。
 
 ### 6.5.8 性能
 
@@ -2141,7 +2258,7 @@ JSONCodable/
 │   │   │   ├── JCDecode.swift          # KeyedDecodingContainer 扩展（含诊断记录）
 │   │   │   ├── JCPath.swift            # designatedPath（superDecoder 下钻）
 │   │   │   ├── JCString.swift          # 顶层字符串自动展开 + 字符串化 JSON 二次解析
-│   │   │   ├── JCElements.swift        # 集合元素逐个解（元素不做强转）
+│   │   │   ├── JCElements.swift        # 集合 / 字典里有内容坏掉就整体降级
 │   │   │   └── JCDecodeScope.swift     # 解码作用域（报告收集 + 沿用调用方 decoder 的策略）
 │   │   ├── Format/
 │   │   │   ├── JCFormat.swift          # 格式描述 + .custom

@@ -333,8 +333,8 @@ struct DoubleRawEnumArrayModel: Codable {
     var levels: [DoubleRawEnum] = []
 }
 
-@Test func Double枚举数组里不强转_按原始值重建没有() throws {
-    // 集合不做强转："2.0" 解不成 Double 枚举 -> 跳过
+@Test func Double枚举数组里不强转_整个集合降级() throws {
+    // 集合不做强转："2.0" 解不成 Double 枚举 -> 整个集合降级
     let m = try JSONDecoder().decode(DoubleRawEnumArrayModel.self, from: Data(#"{"levels":["2.0",1]}"#.utf8))
-    #expect(m.levels == [.low])
+    #expect(m.levels.isEmpty)
 }

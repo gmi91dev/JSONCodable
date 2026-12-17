@@ -10,6 +10,32 @@
 
 import Foundation
 
+// MARK: - 路径格式化
+/// Foundation 的 codingPath -> 报告里显示的路径
+///
+/// 数组下标用方括号：`["houses", Index 0]` -> `houses[0]`
+enum JCReportPath {
+
+    static func format(_ path: [CodingKey]) -> [String] {
+        var out: [String] = []
+        var current = ""
+        for key in path {
+            if let index = key.intValue {
+                // 数组下标 —— 挂在上一段后面
+                current += "[\(index)]"
+            } else {
+                if !current.isEmpty {
+                    out.append(current)
+                    current = ""
+                }
+                current = key.stringValue
+            }
+        }
+        if !current.isEmpty { out.append(current) }
+        return out
+    }
+}
+
 // MARK: - 报告级别
 /// 报告级别：决定记录哪些字段
 ///
@@ -41,6 +67,8 @@ public struct FieldReport: CustomStringConvertible {
             case nullValue        // 值为 null
             case invalidEnum      // 枚举值不在预期域内
             case typeMismatch     // 类型不对且转不了
+            /// 集合 / 字典里有内容解不出来（元素或条目）
+            case invalidItems
         }
     }
 
@@ -50,18 +78,22 @@ public struct FieldReport: CustomStringConvertible {
     public let value: Any?
     /// 处理方式
     public let type: HandlingType
+    /// 错误明细（哪些内容解不出来、为什么）
+    public let detail: String?
     /// 归属模型
     public let modelName: String
-    /// 嵌套路径（顶层模型是 ["age"]，嵌套是 ["address", "zip"]）
+    /// 字段在 JSON 里的路径（顶层是 ["age"]，嵌套是 ["address", "zip"]，数组元素是 ["houses[0]", "city"]）
     public let codingPath: [String]
     public init(propertyName: String,
                 value: Any?,
                 type: HandlingType,
+                detail: String? = nil,
                 modelName: String,
                 codingPath: [String]) {
         self.propertyName = propertyName
         self.value = value
         self.type = type
+        self.detail = detail
         self.modelName = modelName
         self.codingPath = codingPath
     }
@@ -90,7 +122,10 @@ public struct FieldReport: CustomStringConvertible {
         case .coerced(let from):
             return "\(propertyName) = \(displayValue) （从 \(from) 强转）"
         case .fallback(let reason):
-            return "\(propertyName) = \(displayValue) （\(reason.rawValue)，用默认值兜底）"
+            let base = "\(propertyName) = \(displayValue) （\(reason.rawValue)，用默认值兜底）"
+            guard let detail else { return base }
+            let lines = detail.split(separator: "\n").map { "  ↳ \($0)" }.joined(separator: "\n")
+            return base + "\n" + lines
         }
     }
 }
@@ -142,6 +177,15 @@ public final class ReportCollector {
         fields.append(report)
     }
 
+    /// 回滚到某个位置
+    ///
+    /// 快路径整组解失败时，它可能已经解出了一部分字段并记了下来 ——
+    /// 那些记录不算数（最后采用的是别的路径的结果）。
+    func rollback(to count: Int) {
+        guard fields.count > count else { return }
+        fields.removeLast(fields.count - count)
+    }
+
     // MARK: 排版
 
     private func format(_ reports: [FieldReport]) -> String {
@@ -169,6 +213,12 @@ public final class ReportCollector {
             let value = truncate(report.displayValue, limit: 40)
             let padded = value.padding(toLength: valueWidth, withPad: " ", startingAt: 0)
             lines.append("  \(marker(report)) \(name) = \(padded)  ← \(reason(report))")
+            // 错误明细：哪些内容解不出来、为什么
+            if let detail = report.detail {
+                for line in detail.split(separator: "\n", omittingEmptySubsequences: false) {
+                    lines.append("       ↳ \(line)")
+                }
+            }
         }
         return lines.joined(separator: "\n")
     }
@@ -178,7 +228,7 @@ public final class ReportCollector {
         case .origin: return "✅"
         case .alias: return "🔗"
         case .coerced: return "🔧"
-        case .fallback(.typeMismatch): return "❌"
+        case .fallback(.typeMismatch), .fallback(.invalidItems): return "❌"
         case .fallback: return "⚠️"
         }
     }
@@ -201,6 +251,8 @@ public final class ReportCollector {
                 return "枚举值非法，用默认值兜底"
             case .typeMismatch:
                 return "类型不对，无法转换，用默认值兜底"
+            case .invalidItems:
+                return "有内容解不出来，用默认值兜底"
             }
         }
     }

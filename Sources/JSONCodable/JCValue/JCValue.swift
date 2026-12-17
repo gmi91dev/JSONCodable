@@ -38,6 +38,29 @@ enum JCValue: Hashable, Equatable, Sendable {
             return "Object"
         }
     }
+
+    /// 值的简短文本（报告里显示「原始值是什么」用）
+    ///
+    /// 数组 / 对象只给规模，不展开 —— 报告要的是「原始值是什么类型、大概多大」，
+    /// 整份 JSON 展开来没有意义。
+    var displayText: String {
+        switch self {
+        case .null:
+            return "null"
+        case .bool(let v):
+            return v ? "true" : "false"
+        case .int(let v):
+            return String(v)
+        case .double(let v):
+            return Self.formatDouble(v)
+        case .string(let v):
+            return "\"\(v)\""
+        case .array(let v):
+            return "[\(v.count) 项]"
+        case .object(let v):
+            return "{\(v.count) 个字段}"
+        }
+    }
 }
 
 // MARK: - Encodable & Decodable
