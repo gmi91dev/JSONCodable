@@ -750,9 +750,21 @@ public protocol JCValueTransformer: Sendable {
 let text = try person.toJSONString()
 let data = try person.toJSONData(options: [.prettyPrinted])
 let dict = try person.toDictionary()
+let array = try people.toArray()
 ```
 
-> ⚠️ `toDictionary()` 会经过 JSON 中转，数值会变成 `NSNumber`。
+**要配日期 / key 等编码策略**，就把配好的 `JSONEncoder` 传进去（`options` 不传就沿用 encoder 上的格式）：
+
+```swift
+let encoder = JSONEncoder()
+encoder.dateEncodingStrategy = .iso8601
+let text = try person.toJSONString(encoder: encoder)
+let data = try person.toJSONData(encoder: encoder)
+let dict = try person.toDictionary(encoder: encoder)
+let array = try people.toArray(encoder: encoder)
+```
+
+> ⚠️ `toDictionary()` / `toArray()` 会经过 JSON 中转，数值会变成 `NSNumber`。
 > 需要精确类型时用 `toJSONData` + `JSONSerialization` 自己处理。
 
 ---

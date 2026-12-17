@@ -330,9 +330,14 @@ public final class ReportCollector {
 
 // ===== 编码侧（挂在 Encodable 上，失败抛错）=====
 extension Encodable {
-    func toJSONString(options: JSONEncoder.OutputFormatting = []) throws -> String
-    func toJSONData(options: JSONEncoder.OutputFormatting = []) throws -> Data
-    func toDictionary() throws -> [String: Any]
+    func toJSONString(options: JSONEncoder.OutputFormatting? = nil,
+                      encoder: JSONEncoder = JSONEncoder()) throws -> String
+    func toJSONData(options: JSONEncoder.OutputFormatting? = nil,
+                    encoder: JSONEncoder = JSONEncoder()) throws -> Data
+    func toDictionary(encoder: JSONEncoder = JSONEncoder()) throws -> [String: Any]
+}
+extension Array where Element: Encodable {
+    func toArray(encoder: JSONEncoder = JSONEncoder()) throws -> [Any]
 }
 
 // ===== 任意 JSON 值的类型安全表示 =====
@@ -996,13 +1001,22 @@ House 的 decoder.codingPath = ["houses[idx:-]", "Index 1[idx:1]"]
 
 ```swift
 extension Encodable {
-    func toJSONData(options: JSONEncoder.OutputFormatting = []) -> Data?
-    func toJSONString(options: JSONEncoder.OutputFormatting = []) -> String?
-    func toDictionary() throws -> [String: Any]
+    func toJSONData(options: JSONEncoder.OutputFormatting? = nil,
+                    encoder: JSONEncoder = JSONEncoder()) throws -> Data
+    func toJSONString(options: JSONEncoder.OutputFormatting? = nil,
+                      encoder: JSONEncoder = JSONEncoder()) throws -> String
+    func toDictionary(encoder: JSONEncoder = JSONEncoder()) throws -> [String: Any]
+}
+extension Array where Element: Encodable {
+    func toArray(encoder: JSONEncoder = JSONEncoder()) throws -> [Any]
 }
 ```
 
-`toDictionary()` 的实现：`JSONEncoder` → `Data` → `JSONSerialization` → `[String: Any]`。
+**`encoder` 参数**：日期、key 等策略都在 `JSONEncoder` 上配 —— 要让便捷方法也带上策略，
+就把配好的 encoder 传进来。`options` 不传就沿用 encoder 上的 `outputFormatting`；
+传了就覆盖（传 `[]` 也能显式清掉 encoder 上的格式）。
+
+`toDictionary()` / `toArray()` 的实现：`JSONEncoder` → `Data` → `JSONSerialization` → Foundation 容器。
 两遍序列化换来零额外代码；语义与 `toJSONString()` 一致（同一份 `JSONEncoder` 配置）。
 
 ### 6.6.3 编码侧必须与解码侧对称的三件事
