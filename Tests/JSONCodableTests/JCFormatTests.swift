@@ -97,3 +97,45 @@ struct RequiredFormatModel: Codable {
         return
     }
 }
+
+// ============================================================================
+// 可选 + 格式 / 可选字段的编码
+// ============================================================================
+
+@JCCodable
+struct OptionalFormatModel: Codable {
+    var name: String = ""
+    var nick: String? = nil
+    @JCFormat(.iso8601)
+    var birthday: Date? = nil
+}
+
+@Test func 可选格式字段为nil时写null_不抛错() throws {
+    let json = try OptionalFormatModel().toJSONString()
+    #expect(json.contains("\"birthday\":null"))
+    #expect(json.contains("\"name\":\"\""))
+}
+
+@Test func 可选格式字段有值时正常编码() throws {
+    var m = OptionalFormatModel()
+    m.birthday = Date(timeIntervalSince1970: 0)
+    let json = try m.toJSONString()
+    #expect(json.contains("\"birthday\":\"1970-01-01T00:00:00Z\""))
+}
+
+@Test func 可选非格式字段为nil时写null() throws {
+    let json = try OptionalFormatModel().toJSONString()
+    #expect(json.contains("\"nick\":null"))
+}
+
+@JCCodable
+struct OptionalOnlyModel: Codable {
+    var name: String = ""
+    var nick: String? = nil
+}
+
+@Test func 没有格式但有可选字段_也把nil写成null() throws {
+    // 编译器合成的 encode 会省略 nil 的可选字段 —— 有可选属性时宏自己生成 encode(to:)
+    let json = try OptionalOnlyModel().toJSONString()
+    #expect(json.contains("\"nick\":null"))
+}

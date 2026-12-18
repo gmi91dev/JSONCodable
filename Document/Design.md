@@ -993,11 +993,25 @@ House 的 decoder.codingPath = ["houses[idx:-]", "Index 1[idx:1]"]
 | 方向 | 现状 | 目标 |
 |---|---|---|
 | JSON → 对象 | 宏 + 容错规则 | ✅ 已覆盖 |
-| 对象 → JSON | 标准 `JSONEncoder` | ✅ 需要补齐：Key 名对称、值转换器的写方向 |
+| 对象 → JSON | 宏生成 `encode(to:)` + `JCEncoder` 入口 | ✅ 已覆盖（key 名对称、值转换器的写方向都有） |
 
 两个方向都要能用；**值的具体内容由转换器定义，框架不干预**。
 
 ### 6.6.2 编码侧的 API
+
+**入口层** —— 解码侧是 `JCDecoder`，编码侧对应 `JCEncoder`：
+
+```swift
+public struct JCEncoder {
+    public var encoder: JSONEncoder                  // 策略在它上面配
+    public var outputFormatting: JSONEncoder.OutputFormatting?   // nil = 沿用 encoder 的设置
+
+    public func encode<T: Encodable>(_ value: T) throws -> Data
+    public func encodeToString<T: Encodable>(_ value: T) throws -> String
+}
+```
+
+**便捷方法** —— 内部都走 `JCEncoder`：
 
 ```swift
 extension Encodable {
@@ -1015,6 +1029,11 @@ extension Array where Element: Encodable {
 **`encoder` 参数**：日期、key 等策略都在 `JSONEncoder` 上配 —— 要让便捷方法也带上策略，
 就把配好的 encoder 传进来。`options` 不传就沿用 encoder 上的 `outputFormatting`；
 传了就覆盖（传 `[]` 也能显式清掉 encoder 上的格式）。
+
+**用户自己声明的 witness**：类型体里写了 `init(from:)` / `encode(to:)` 时，
+宏**不再生成那一份**（否则同名重复定义，编译报 `invalid redeclaration`），
+并给出警告说明容错语义对这个方法不生效。
+⚠️ 宏只能看类型体 —— 写在别的 `extension` 里的声明看不到，仍会重复定义。
 
 `toDictionary()` / `toArray()` 的实现：`JSONEncoder` → `Data` → `JSONSerialization` → Foundation 容器。
 两遍序列化换来零额外代码；语义与 `toJSONString()` 一致（同一份 `JSONEncoder` 配置）。
@@ -1040,8 +1059,9 @@ extension Array where Element: Encodable {
 
 | 模型情况 | 宏生成 `init(from:)` | 宏生成 `encode(to:)` |
 |---|---|---|
-| 普通模型（无 `@JCFormat`） | ✅ | ❌（用编译器合成） |
-| 有 `@JCFormat` 注解，且继承列表含 `Codable`/`Encodable` | ✅ | ✅ |
+| 普通模型（无 `@JCFormat`、没有可选属性） | ✅ | ❌（用编译器合成） |
+| 有 `@JCFormat` 注解 | ✅ | ✅ |
+| 有可选属性（`T?`） | ✅ | ✅（编译器合成会把 nil 省略，约定是写 null） |
 
 > 宏能读取类型的继承列表，因此可以判断是否需要生成 `encode(to:)`（见 §8.9.7）。
 
@@ -1049,17 +1069,34 @@ extension Array where Element: Encodable {
 
 ```swift
 extension Order {
-    static let jcFmtUrl       = JCFormat.custom(JCURLTransformer(prefix: "https://"))
-    static let jcFmtCreatedAt = JCFormat.iso8601
+    private static let jcFmtUrl: JCFormat = .custom(JCURLTransformer(prefix: "https://"))
+    private static let jcFmtCreatedAt: JCFormat = .iso8601
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(Self.jcFmtUrl.transformToJSON(url)!, forKey: .url)
-        try c.encode(Self.jcFmtCreatedAt.transformToJSON(createdAt)!, forKey: .createdAt)
+        try c.encode(self.id, forKey: .id)
+        try c.jcEncodeFormatted(self.url, forKey: .url, format: Self.jcFmtUrl)
+        try c.jcEncodeFormatted(self.createdAt, forKey: .createdAt, format: Self.jcFmtCreatedAt)
     }
 }
 ```
+
+**可选字段的 `nil` 写 `null`**（不是省略 —— 编译器合成的 `encode(to:)` 会省略）：
+
+| 字段 | 生成 |
+|---|---|
+| 非可选 | `try c.encode(self.x, forKey: .x)` |
+| 可选 | `try c.encode(self.x, forKey: .x)`（`Optional` 的 nil 会写成 null） |
+| 非可选 + `@JCFormat` | `try c.jcEncodeFormatted(self.x, forKey: .x, format: ...)` |
+| 可选 + `@JCFormat` | `try c.jcEncodeFormattedOptional(self.x, forKey: .x, format: ...)`（nil → `encodeNil`） |
+
+两条相关决定：
+
+1. **可选 + 格式直接走 `jcEncodeFormatted` 会抛错** —— `nil` 被喂给转换器，
+   `transformToJSON` 的 `value as? Date` 失败返回 `nil` → 被当成编码失败。
+2. **编译器合成的 `encode(to:)` 对可选字段用 `encodeIfPresent`（省略）** ——
+   跟「写 null」的约定不一致。所以**有可选属性**（或有 `@JCFormat`）时，
+   宏自己生成 `encode(to:)`；两者都没有才交给编译器合成。
 
 #### ③ `JCValue`：直接支持
 

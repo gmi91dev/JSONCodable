@@ -41,7 +41,7 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 | **解码报告** | 一次解码后拿到「每个字段拿到了什么值、怎么处理的」，降级时带错误明细（原始值 / 哪个元素坏了），排版好的文本直接打印 |
 | **双向转换** | 解码与编码对称，格式化与转换器两个方向都生效 |
 | **嵌套路径提取** | `JCDecoder().decode(User.self, atPath: "data.user", from: data)` |
-| **统一入口** | `JCDecoder` —— decoder + 收集器 + 路径 收在一处；不对 `JSONDecoder` 做扩展 |
+| **统一入口** | `JCDecoder` / `JCEncoder` —— decoder / encoder + 收集器 + 路径 收在一处；不对 Foundation 的类型做扩展 |
 | **字符串化 JSON** | 顶层是字符串时自动展开一层；字段级二次解析需 `@JCCoerce(.stringifiedJSON)` |
 | **性能** | 干净数据与原生 `Codable` 基本持平 |
 

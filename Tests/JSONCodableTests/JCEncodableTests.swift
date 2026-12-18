@@ -64,3 +64,77 @@ struct EncModel: Codable {
     let text = String(data: data, encoding: .utf8)
     #expect(text?.contains("1970-01-01T00:00:00Z") == true)
 }
+
+// ============================================================================
+// 编码入口 JCEncoder
+// ============================================================================
+
+@Test func JCEncoder能编码成数据() throws {
+    let data = try JCEncoder().encode(EncModel())
+    let text = String(data: data, encoding: .utf8)
+    #expect(text?.contains("\"name\"") == true)
+}
+
+@Test func JCEncoder能编码成字符串() throws {
+    let text = try JCEncoder().encodeToString(EncModel())
+    #expect(text.contains("\"name\""))
+}
+
+@Test func JCEncoder能带自定义encoder策略() throws {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let text = try JCEncoder(encoder: encoder).encodeToString(EncModel())
+    #expect(text.contains("1970-01-01T00:00:00Z"))
+}
+
+@Test func JCEncoder能带输出格式() throws {
+    let text = try JCEncoder(outputFormatting: [.prettyPrinted]).encodeToString(EncModel())
+    #expect(text.contains("\n"))
+}
+
+@Test func JCEncoder的输出格式不传就沿用encoder上的() throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted]
+    let text = try JCEncoder(encoder: encoder).encodeToString(EncModel())
+    #expect(text.contains("\n"))
+}
+
+// ============================================================================
+// 用户自己声明了 init(from:) / encode(to:)
+// ============================================================================
+
+@JCCodable
+struct CustomEncodedModel: Codable {
+    var name: String = ""
+    var nick: String? = nil
+
+    // 自己写的编码：nil 的可选字段省略（跟宏的语义不一样，用自己的）
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(nick, forKey: .nick)
+    }
+}
+
+@Test func 用户自己写的encode生效() throws {
+    let json = try CustomEncodedModel(name: "a").toJSONString()
+    #expect(json == "{\"name\":\"a\"}")
+}
+
+@JCCodable
+struct CustomDecodedModel: Codable {
+    var name: String = ""
+    var nick: String? = nil
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.nick = try c.decodeIfPresent(String.self, forKey: .nick)
+    }
+}
+
+@Test func 用户自己写的init生效() throws {
+    let m = try JSONDecoder().decode(CustomDecodedModel.self, from: Data(#"{"name":"x"}"#.utf8))
+    #expect(m.name == "x")
+    #expect(m.nick == nil)
+}

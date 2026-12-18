@@ -27,6 +27,7 @@ public struct JCCodableMacro: ExtensionMacro {
         // 2. 收集属性
         var props: [ClassifiedProperty] = []
         var didFinishMapping = false
+        let userWitnesses = Self.userWitnesses(in: declaration)
 
         for member in declaration.memberBlock.members {
             if let varDecl = member.decl.as(VariableDeclSyntax.self) {
@@ -45,8 +46,27 @@ public struct JCCodableMacro: ExtensionMacro {
         let wantsDecodable = inherits.contains("Codable") || inherits.contains("Decodable")
         let wantsEncodableFromProtocol = inherits.contains("Codable") || inherits.contains("Encodable")
         let hasFormat = props.contains { $0.needsFormat }
-        /// 编码方向只有「需要格式逻辑」时才生成，否则交给编译器合成
-        let wantsEncodable = wantsEncodableFromProtocol && hasFormat
+        // 有可选属性也要生成 encode(to:) —— 可选字段的 nil 要写 null，
+        // 编译器合成的是省略（encodeIfPresent），跟约定不一致
+        let hasOptional = props.contains { $0.isOptionalType }
+        let wantsEncodable = wantsEncodableFromProtocol && (hasFormat || hasOptional)
+
+        // 用户自己写了 init(from:) / encode(to:) -> 宏不再生成那一份
+        //
+        // 否则会报 "invalid redeclaration"（同名声明两份）。
+        let generatesInit = wantsDecodable && !userWitnesses.hasInitFromDecoder
+        let generatesEncode = wantsEncodable && !userWitnesses.hasEncodeToEncoder
+
+        if userWitnesses.hasInitFromDecoder {
+            context.diagnose(Diagnostic(node: Syntax(declaration),
+                                        message: MacroExpansionWarningMessage(
+                                            "检测到你写了 init(from:)：宏不再生成解码代码 —— 容错解码（缺失/null/类型不符兜底）对这个方法不生效，didFinishMapping() 也不会被自动调用")))
+        }
+        if userWitnesses.hasEncodeToEncoder {
+            context.diagnose(Diagnostic(node: Syntax(declaration),
+                                        message: MacroExpansionWarningMessage(
+                                            "检测到你写了 encode(to:)：宏不再生成编码代码 —— 统一编码语义（可选字段写 null、@JCFormat 转换）对这个方法不生效")))
+        }
 
         // 类型必须是 struct / enum
         //
@@ -73,19 +93,19 @@ public struct JCCodableMacro: ExtensionMacro {
             body.append(codingKeysDecl(props))
         }
 
-        if wantsDecodable || wantsEncodable {
+        if generatesInit || generatesEncode {
             let constants = formatConstantsDecl(props)
             if !constants.isEmpty { body.append(constants) }
-
-            let coercionConstants = coercionConstantsDecl(props)
-            if !coercionConstants.isEmpty { body.append(coercionConstants) }
         }
 
-        if wantsDecodable {
+        if generatesInit {
+            let coercionConstants = coercionConstantsDecl(props)
+            if !coercionConstants.isEmpty { body.append(coercionConstants) }
+
             body.append(initFromDecoder(props, typeName: typeName, didFinishMapping: didFinishMapping))
         }
 
-        if wantsEncodable {
+        if generatesEncode {
             body.append(encodeToEncoder(props))
         }
 
@@ -106,6 +126,41 @@ public struct JCCodableMacro: ExtensionMacro {
 
     
     
+}
+
+// MARK: - 用户自己声明的 witness
+extension JCCodableMacro {
+
+    /// 类型体里用户自己声明的编解码方法
+    struct UserWitnesses {
+        /// 自己写了 `init(from: Decoder)`
+        var hasInitFromDecoder = false
+        /// 自己写了 `encode(to: Encoder)`
+        var hasEncodeToEncoder = false
+    }
+
+    /// 扫类型体，看用户有没有自己写 `init(from:)` / `encode(to:)`
+    ///
+    /// ⚠️ 只能看**类型体**——写在别的 extension 里的看不到。
+    static func userWitnesses(in declaration: some DeclGroupSyntax) -> UserWitnesses {
+        var result = UserWitnesses()
+        for member in declaration.memberBlock.members {
+            if let initDecl = member.decl.as(InitializerDeclSyntax.self),
+               let param = initDecl.signature.parameterClause.parameters.first,
+               param.firstName.text == "from",
+               param.type.trimmedDescription.contains("Decoder") {
+                result.hasInitFromDecoder = true
+            }
+            if let funcDecl = member.decl.as(FunctionDeclSyntax.self),
+               funcDecl.name.text == "encode",
+               let param = funcDecl.signature.parameterClause.parameters.first,
+               param.firstName.text == "to",
+               param.type.trimmedDescription.contains("Encoder") {
+                result.hasEncodeToEncoder = true
+            }
+        }
+        return result
+    }
 }
 
 // MARK: - Decode
@@ -232,6 +287,10 @@ extension JCCodableMacro {
         let lines = props.map { p -> String in
             let key = ".\(p.codingKeyName)"
             if p.formatExpr != nil {
+                if p.isOptionalType {
+                    // 可选 + 格式：nil 写 null（不把 nil 喂给转换器 —— 它收到 nil 会返回 nil，被当成失败）
+                    return "        try c.jcEncodeFormattedOptional(self.\(p.name), forKey: \(key), format: Self.\(formatConstantName(p)))"
+                }
                 return "        try c.jcEncodeFormatted(self.\(p.name), forKey: \(key), format: Self.\(formatConstantName(p)))"
             }
             return "        try c.encode(self.\(p.name), forKey: \(key))"

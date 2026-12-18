@@ -742,9 +742,38 @@ public protocol JCValueTransformer: Sendable {
 
 ---
 
-## 编码便捷方法
+## 编码
 
-编码失败**直接抛错**，原因交给调用方处理：
+### 编码行为
+
+- **可选字段为 `nil` 时写 `null`**（不是省略）—— 编译器合成的 `encode(to:)` 会省略，
+  所以有可选属性的模型由宏自己生成 `encode(to:)`
+- `@JCFormat` 的可选字段为 `nil` 时同样写 `null`，不会去调转换器
+- 转换器返回 `nil` → 抛 `EncodingError`
+- `@JCIgnored` 的属性不参与编码
+- `@JCAlias` 只在解码生效，编码写标准名
+- **你自己写了 `init(from:)` 或 `encode(to:)`** —— 宏不再生成那一份（避免重复定义），
+  并给出警告：容错解码 / 统一编码语义对你自己的那个方法不生效。
+  ⚠️ 宏只能看**类型体**：写在别的 `extension` 里的声明它看不到，仍会重复定义。
+
+### 编码入口 JCEncoder
+
+解码侧是 `JCDecoder`，编码侧对应 `JCEncoder` —— 策略在 `encoder` 上配，输出格式用 `outputFormatting`：
+
+```swift
+let encoder = JSONEncoder()
+encoder.dateEncodingStrategy = .iso8601
+
+let data = try JCEncoder(encoder: encoder).encode(order)
+let text = try JCEncoder(encoder: encoder).encodeToString(order)
+let pretty = try JCEncoder(outputFormatting: [.prettyPrinted]).encodeToString(order)
+```
+
+> `outputFormatting` 不传就沿用 `encoder` 上的设置。
+
+### 编码便捷方法
+
+编码失败**直接抛错**，原因交给调用方处理（内部走 `JCEncoder`）：
 
 ```swift
 let text = try person.toJSONString()

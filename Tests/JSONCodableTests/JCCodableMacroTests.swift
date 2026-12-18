@@ -247,3 +247,96 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     """)
     #expect(result.diagnostics.contains { $0.contains("需要类型声明") })
 }
+
+// ============================================================================
+// 编码：可选字段
+// ============================================================================
+
+@Test func 可选字段编码写null() throws {
+    let code = try expandJCCodable("""
+    @JCCodable
+    struct User: Codable {
+        var name: String = ""
+        var nick: String?
+        @JCFormat(.iso8601)
+        var birthday: Date?
+    }
+    """)
+    // 有可选字段 -> 宏生成 encode(to:)（编译器合成会省略 nil）
+    #expect(code.contains("func encode(to e: Encoder) throws"))
+    // 可选非格式字段：nil 写 null
+    #expect(code.contains("try c.encode(self.nick, forKey: .nick)"))
+    // 可选 + 格式字段：nil 写 null，不让转换器看到 nil
+    #expect(code.contains("try c.jcEncodeFormattedOptional(self.birthday, forKey: .birthday"))
+    #expect(code.contains("try c.encode(self.name, forKey: .name)"))
+}
+
+@Test func 没有可选字段也没有格式_不生成encode() throws {
+    // 没有可选字段、也没有 @JCFormat -> 交给编译器合成（行为一样，没必要生成）
+    let code = try expandJCCodable("""
+    @JCCodable
+    struct Plain: Codable {
+        var name: String = ""
+    }
+    """)
+    #expect(!code.contains("func encode(to"))
+}
+
+// ============================================================================
+// 用户自己声明了 init(from:) / encode(to:)
+// ============================================================================
+
+@Test func 用户自己写了encode_宏不生成() throws {
+    let (code, diagnostics) = try expandJCCodableWithDiagnostics("""
+    @JCCodable
+    struct User: Codable {
+        var name: String = ""
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+        }
+    }
+    """)
+    #expect(!code.contains("func encode(to"))
+    // 仍然要生成解码
+    #expect(code.contains("init(from decoder: Decoder)"))
+    #expect(diagnostics.contains { $0.contains("检测到你写了 encode(to:)") })
+}
+
+@Test func 用户自己写了init_宏不生成() throws {
+    let (code, diagnostics) = try expandJCCodableWithDiagnostics("""
+    @JCCodable
+    struct User: Codable {
+        var name: String = ""
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.name = try c.decode(String.self, forKey: .name)
+        }
+    }
+    """)
+    #expect(!code.contains("init(from decoder: Decoder)"))
+    // 没有可选字段也没有格式 -> 编码交给编译器合成
+    #expect(!code.contains("func encode(to"))
+    #expect(diagnostics.contains { $0.contains("检测到你写了 init(from:)") })
+}
+
+@Test func 用户两个都写了_宏都不生成() throws {
+    let (code, _) = try expandJCCodableWithDiagnostics("""
+    @JCCodable
+    struct User: Codable {
+        var name: String = ""
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.name = try c.decode(String.self, forKey: .name)
+        }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(name, forKey: .name)
+        }
+    }
+    """)
+    #expect(!code.contains("init(from decoder: Decoder)"))
+    #expect(!code.contains("func encode(to"))
+    // CodingKeys 还是要生成的
+    #expect(code.contains("enum CodingKeys"))
+}
