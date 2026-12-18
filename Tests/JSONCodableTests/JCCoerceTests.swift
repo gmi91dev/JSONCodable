@@ -282,3 +282,68 @@ struct StringifiedAliasEnumModel: Codable {
     let m = try JSONDecoder().decode(StringifiedAliasEnumModel.self, from: Data(#"{"v":"2"}"#.utf8))
     #expect(m.level == .high)
 }
+
+// ============================================================================
+// 非常规 RawValue 的枚举（Int64 / UInt8 …）+ 标量强转
+// ============================================================================
+
+enum Level64: Int64, Codable {
+    case low = 1
+    case high = 2
+}
+
+@JCCodable
+struct Level64Model: Codable {
+    @JCCoerce(.scalar)
+    var level: Level64 = .low
+}
+
+enum Level8: UInt8, Codable {
+    case low = 1
+    case high = 200
+}
+
+@JCCodable
+struct Level8Model: Codable {
+    @JCCoerce(.scalar)
+    var level: Level8 = .low
+}
+
+@JCCodable
+struct Int32Model: Codable {
+    @JCCoerce(.scalar)
+    var count: Int32 = 0
+}
+
+@Test func Int64枚举能按原始值重建() throws {
+    let m = try JSONDecoder().decode(Level64Model.self, from: Data(#"{"level":"2"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+@Test func UInt8枚举能按原始值重建() throws {
+    let m = try JSONDecoder().decode(Level8Model.self, from: Data(#"{"level":"200"}"#.utf8))
+    #expect(m.level == .high)
+}
+
+@Test func 枚举原始值越界_按类型不符处理不重建() throws {
+    let m = try JSONDecoder().decode(TinyModel.self, from: Data(#"{"level":"300"}"#.utf8))
+    #expect(m.level == .low)
+}
+
+enum Tiny: Int8, Codable { case low = 1, high = 2 }
+
+@JCCodable
+struct TinyModel: Codable {
+    @JCCoerce(.scalar)
+    var level: Tiny = .low
+}
+
+@Test func 非Int整型属性也能强转() throws {
+    let m = try JSONDecoder().decode(Int32Model.self, from: Data(#"{"count":"7"}"#.utf8))
+    #expect(m.count == 7)
+}
+
+@Test func 非Int整型属性越界_用默认值() throws {
+    let m = try JSONDecoder().decode(Int32Model.self, from: Data(#"{"count":"9999999999"}"#.utf8))
+    #expect(m.count == 0)
+}

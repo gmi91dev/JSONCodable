@@ -749,7 +749,8 @@ response.extra.mapValues(\.rawValue)
 
 **类型强转默认关闭**（用户定）：类型不符就是类型不符 —— 用属性初始值，必填字段抛错。
 要在某个属性上强转，标 `@JCCoerce`，**规则必传**：
-`.scalar`（标量互转）/ `.stringifiedJSON`（字符串化二次解析）/ `.custom(规则)`（自己的规则）。
+`.scalar`（标量互转，含所有整型 —— `Int8` … `UInt64`，越界按类型不符处理）/
+`.stringifiedJSON`（字符串化二次解析）/ `.custom(规则)`（自己的规则）。
 
 适用范围：`JCAny` 字段和带 `@JCFormat` 的字段**不吃** `@JCCoerce` ——
 前者本来就是「任意 JSON」，后者的转换由格式决定。

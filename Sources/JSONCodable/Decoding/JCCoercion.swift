@@ -104,7 +104,27 @@ extension JCScalarCoerce {
         if t == Bool.self { return toBool(raw) }
         if t == String.self { return toString(raw) }
         if t == CGFloat.self { return toDouble(raw).map { CGFloat($0) } }
+        // 其它整型（Int8 / Int16 / Int32 / Int64 / UInt …）：先转 Int 再精确转换
+        if let i = toInt(raw), let v = exactInteger(i, to: t) { return v }
         return nil
+    }
+
+    /// 整数的精确转换 —— 越界按类型不符处理（不截断）
+    ///
+    /// 枚举的 `RawValue` 是 `Int64` 这类非常规整型时，靠这条重建枚举。
+    static func exactInteger(_ value: Int, to type: Any.Type) -> Any? {
+        switch type {
+        case is Int8.Type: return Int8(exactly: value)
+        case is Int16.Type: return Int16(exactly: value)
+        case is Int32.Type: return Int32(exactly: value)
+        case is Int64.Type: return Int64(exactly: value)
+        case is UInt.Type: return UInt(exactly: value)
+        case is UInt8.Type: return UInt8(exactly: value)
+        case is UInt16.Type: return UInt16(exactly: value)
+        case is UInt32.Type: return UInt32(exactly: value)
+        case is UInt64.Type: return UInt64(exactly: value)
+        default: return nil
+        }
     }
 }
 

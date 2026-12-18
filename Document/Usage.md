@@ -313,7 +313,8 @@ struct Person: Codable {
 | `Int` ↔ `Double` | ✅ |
 | `Bool` → `Int` | ✅ |
 | 数字 → `String` | ✅ |
-| 枚举原始值的类型不匹配 | ✅（`"1"` → `Int` 枚举，`1` → `String` 枚举，`"2.0"` → `Double` / `Float` 枚举） |
+| `String` → `Int8` / `Int16` / `Int32` / `Int64` / `UInt` / `UInt8` / `UInt16` / `UInt32` / `UInt64` | ✅（越界按类型不符处理，不截断） |
+| 枚举原始值的类型不匹配 | ✅（`"1"` → `Int` 枚举，`1` → `String` 枚举，`"2.0"` → `Double` / `Float` 枚举，`"2"` → `Int64` 枚举） |
 
 强转失败 → 用属性初始值。
 
@@ -353,9 +354,9 @@ struct Order: Codable {
 | `JCAny` 属性 | ❌ **不生效** —— `JCAny` 本来就是「任意 JSON」，字符串化 JSON 始终会再解析 |
 | 带 `@JCFormat` 的属性 | ❌ **不生效** —— 格式优先，`@JCFormat` 决定怎么转 |
 
-> `.scalar` 只认 `Int` / `Double` / `Float` / `CGFloat` / `Bool` / `String` 这几个类型；
-> 枚举的 `RawValue` 也只覆盖 `String` / `Int` / `Double` / `Float`
-> （`enum E: Int64` 这类要自己写规则）。
+> `.scalar` 认 `Int` / `Double` / `Float` / `CGFloat` / `Bool` / `String`，
+> 外加所有整型（`Int8` … `Int64`、`UInt` … `UInt64`，越界按类型不符处理）；
+> 枚举的 `RawValue` 只要是这些类型之一就能重建。
 
 ---
 
