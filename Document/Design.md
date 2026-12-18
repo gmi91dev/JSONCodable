@@ -1888,49 +1888,57 @@ extension Order {
 
 **零运行时查表** —— 格式直接内联进代码。
 
-### 8.9.7 支持 `Codable`（不只是 `Decodable`）
+### 8.9.7 三个宏 + 三个协议
 
 #### 坑
 
-模型写 `: Codable` 时，如果宏只生成 `init(from:)`，**编译器会合成 `encode(to:)`，
-而合成版本完全不认识 `@JCFormat`** —— 编码静默走错误格式：
+原来：模型要自己写 `: Codable`，宏靠读**继承列表的文本**判断要不要生成
+`encode(to:)` / `init(from:)`。
 
-```
-模型: Codable + @JCFormat(.iso8601)
-解码: 2023-11-14 22:13:20 +0000     ✅
-编码: {"createdAt":721692800}       ❌ 时间戳数字（还是 since-2001，不是 Unix 时间戳）
-期望: {"createdAt":"2023-11-14T22:13:20Z"}
-```
+问题：继承列表里写的是别的协议（协议间接遵循 `Codable`）时，宏看不到那一层：
 
-#### 解法：宏读继承列表
-
-宏能读到类型的 `inheritanceClause`（**已实测验证**，见附录 A.4）：
-
-```
-extension A                        extension B
-// 继承列表: Decodable               // 继承列表: Codable
-// 需要生成 encode? false            // 需要生成 encode? true
-// 需要生成 init?   true             // 需要生成 init?   true
+```swift
+protocol MyModel: Codable {}
+@JCCodable
+struct Order: MyModel { ... }    // 继承列表是 ["MyModel"] -> 宏不认识 -> 不生成任何代码
 ```
 
-#### 生成规则
+→ 解码退回编译器合成，**容错整个失效**（只给一条警告）。
 
-| 继承列表含 | 有 `@JCFormat` / 值转换器 | 宏生成 |
+#### 解法：宏自己加一致性
+
+库里定义三个协议（`Sources/JSONCodable/Protocols.swift`）：
+
+```swift
+public protocol JCDecodable: Decodable { init(from decoder: Decoder) throws }
+public protocol JCEncodable: Encodable { func encode(to encoder: Encoder) throws }
+
+/// 跟 Swift 的 `Codable` 一样，是组合出来的
+public typealias JCCodable = JCDecodable & JCEncodable
+```
+
+宏声明里加 `conformances:`，展开的 extension 里也写明一致性 ——
+**一致性是「加上去的」，不是「读出来的」**，用户写没写 `: Codable` 都不影响。
+
+| 宏 | 生成 | 类型自动遵循 |
 |---|---|---|
-| `Decodable` | — | `init(from:)` |
-| `Encodable` | — | **不生成**（编译器合成） |
-| `Codable` | **无** | `init(from:)`（encode 交给编译器合成） |
-| `Codable` | **有** | `init(from:)` + **`encode(to:)`** |
-| 都没有 | — | 只生成 `CodingKeys` + **编译期警告**（类型没有编解码能力） |
+| `@JCCodable` | `init(from:)` + `encode(to:)` + `CodingKeys` | `JCCodable` |
+| `@JCDecodable` | `init(from:)` + `CodingKeys` | `JCDecodable` |
+| `@JCEncodable` | `encode(to:)` + `CodingKeys` | `JCEncodable` |
 
-> 访问级别跟类型走：`public` 类型生成 `public extension`。
-> 否则编译器会报 `initializer 'init(from:)' must be declared public`
-> —— 普通模块里必现（测试 target 编译带 `-enable-testing`，反而看不出来）。
+#### 实测过的坑
 
-**要点**：只有当「需要格式逻辑」时才生成 `encode(to:)`，其它情况让编译器合成 —— 保持宏的最小干预。
+| 做法 | 结果 |
+|---|---|
+| 只在宏声明里写 `conformances:` | **一致性静默不生效**（类型仍然不是 Decodable） |
+| 只在展开的 extension 里写一致性 | 编译报错 `conformance to 'X' is not covered by macro` |
+| **两个都写** | ✅ 一致性加上，容错生效 |
+| 用户显式写了我们的协议 | 宏不能再加 → 否则 `redundant conformance`（所以宏要检测继承列表里有没有我们的协议） |
+| `public` 类型 | 一致性要**单独一个 extension** —— 带访问级别的 extension 不能声明协议一致性 |
+| 用户自己写了 `init(from:)` / `encode(to:)` | 宏不生成那一份，给警告（防止 `invalid redeclaration`） |
 
-> 补充验证：宏在 extension 里生成的 `encode(to:)` 会**抑制**编译器的合成版本
-> （实测：手写 `encode(to:)` 后输出变成 ISO8601 字符串 ✅）。
+> 访问级别：成员（`init(from:)` 等）按类型走 —— `public` 类型要 `public extension`，
+> 否则报 `init(from:) must be declared public`。
 
 ### 8.9.8 快速日期解析（关键性能点）
 

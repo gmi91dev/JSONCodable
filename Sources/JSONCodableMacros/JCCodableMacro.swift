@@ -14,9 +14,67 @@ import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
 
+/// 宏的种类：决定生成什么、遵循哪个协议
+public enum JCMacroKind {
+
+    /// 解码 + 编码（`@JCCodable`）
+    case codable
+    /// 只解码（`@JCDecodable`）
+    case decodable
+    /// 只编码（`@JCEncodable`）
+    case encodable
+
+    /// 要遵循的协议名
+    var protocolName: String {
+        switch self {
+        case .codable: return "JCCodable"
+        case .decodable: return "JCDecodable"
+        case .encodable: return "JCEncodable"
+        }
+    }
+
+    /// 要不要生成解码代码
+    var wantsDecode: Bool { self != .encodable }
+    /// 要不要生成编码代码
+    var wantsEncode: Bool { self != .decodable }
+}
+
+/// 核心宏：为类型生成容错的 `init(from:)` / `encode(to:)` / `CodingKeys`
 public struct JCCodableMacro: ExtensionMacro {
 
     public static func expansion(of node: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax], in context: some MacroExpansionContext
+    ) throws -> [ExtensionDeclSyntax] {
+        try JCCodableExpansion.expand(kind: .codable, of: node, attachedTo: declaration, providingExtensionsOf: type, in: context)
+    }
+}
+
+/// 只解码
+public struct JCDecodableMacro: ExtensionMacro {
+
+    public static func expansion(of node: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax], in context: some MacroExpansionContext
+    ) throws -> [ExtensionDeclSyntax] {
+        try JCCodableExpansion.expand(kind: .decodable, of: node, attachedTo: declaration, providingExtensionsOf: type, in: context)
+    }
+}
+
+/// 只编码
+public struct JCEncodableMacro: ExtensionMacro {
+
+    public static func expansion(of node: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax], in context: some MacroExpansionContext
+    ) throws -> [ExtensionDeclSyntax] {
+        try JCCodableExpansion.expand(kind: .encodable, of: node, attachedTo: declaration, providingExtensionsOf: type, in: context)
+    }
+}
+
+// MARK: - 共享实现
+enum JCCodableExpansion {
+
+    static func expand(
+        kind: JCMacroKind,
+        of node: AttributeSyntax,
+        attachedTo declaration: some DeclGroupSyntax,
+        providingExtensionsOf type: some TypeSyntaxProtocol,
+        in context: some MacroExpansionContext
     ) throws -> [ExtensionDeclSyntax] {
 
         let typeName = type.trimmedDescription
@@ -27,7 +85,7 @@ public struct JCCodableMacro: ExtensionMacro {
         // 2. 收集属性
         var props: [ClassifiedProperty] = []
         var didFinishMapping = false
-        let userWitnesses = Self.userWitnesses(in: declaration)
+        let userWitnesses = JCCodableMacro.userWitnesses(in: declaration)
 
         for member in declaration.memberBlock.members {
             if let varDecl = member.decl.as(VariableDeclSyntax.self) {
@@ -39,23 +97,22 @@ public struct JCCodableMacro: ExtensionMacro {
             }
         }
 
-        // 3. 决定生成哪些成员
+        // 3. 生成什么 —— 由宏的种类决定
+        //
+        // 用户自己写了 init(from:) / encode(to:) -> 宏不再生成那一份，
+        // 否则会报 "invalid redeclaration"（同名声明两份）。
+        let generatesInit = kind.wantsDecode && !userWitnesses.hasInitFromDecoder
+        let generatesEncode = kind.wantsEncode && !userWitnesses.hasEncodeToEncoder
+
+        // 4. 一致性 —— 宏自己加，不用去猜用户的继承列表
+        //
+        // ⚠️ 用户已经在继承列表里写了我们的协议就别加，否则报 "redundant conformance"。
         let inherits: [String] = declaration.inheritanceClause?.inheritedTypes
             .map { $0.type.trimmedDescription } ?? []
-
-        let wantsDecodable = inherits.contains("Codable") || inherits.contains("Decodable")
-        let wantsEncodableFromProtocol = inherits.contains("Codable") || inherits.contains("Encodable")
-        let hasFormat = props.contains { $0.needsFormat }
-        // 有可选属性也要生成 encode(to:) —— 可选字段的 nil 要写 null，
-        // 编译器合成的是省略（encodeIfPresent），跟约定不一致
-        let hasOptional = props.contains { $0.isOptionalType }
-        let wantsEncodable = wantsEncodableFromProtocol && (hasFormat || hasOptional)
-
-        // 用户自己写了 init(from:) / encode(to:) -> 宏不再生成那一份
-        //
-        // 否则会报 "invalid redeclaration"（同名声明两份）。
-        let generatesInit = wantsDecodable && !userWitnesses.hasInitFromDecoder
-        let generatesEncode = wantsEncodable && !userWitnesses.hasEncodeToEncoder
+        let userDeclaresProtocol = inherits.contains("JCCodable")
+            || inherits.contains("JCDecodable")
+            || inherits.contains("JCEncodable")
+        let conformance = userDeclaresProtocol ? nil : kind.protocolName
 
         if userWitnesses.hasInitFromDecoder {
             context.diagnose(Diagnostic(node: Syntax(declaration),
@@ -79,41 +136,33 @@ public struct JCCodableMacro: ExtensionMacro {
                                             "@JCCodable 只支持 struct / enum：class 的 init(from:) 不能在 extension 里声明")))
         }
 
-        // 没声明协议就没有解码/编码能力
-        if !wantsDecodable && !wantsEncodableFromProtocol {
-            context.diagnose(Diagnostic(node: Syntax(declaration),
-                                        message: MacroExpansionWarningMessage(
-                                            "@JCCodable 需要类型声明 Codable / Decodable / Encodable，否则不会生成解码/编码代码")))
-        }
-
-        // 4. 生成
+        // 5. 生成
         var body: [String] = []
 
         if userCodingKeys == nil {
-            body.append(codingKeysDecl(props))
+            body.append(JCCodableMacro.codingKeysDecl(props))
         }
 
         if generatesInit || generatesEncode {
-            let constants = formatConstantsDecl(props)
+            let constants = JCCodableMacro.formatConstantsDecl(props)
             if !constants.isEmpty { body.append(constants) }
         }
 
         if generatesInit {
-            let coercionConstants = coercionConstantsDecl(props)
+            let coercionConstants = JCCodableMacro.coercionConstantsDecl(props)
             if !coercionConstants.isEmpty { body.append(coercionConstants) }
 
-            body.append(initFromDecoder(props, typeName: typeName, didFinishMapping: didFinishMapping))
+            body.append(JCCodableMacro.initFromDecoder(props, typeName: typeName, didFinishMapping: didFinishMapping))
         }
 
         if generatesEncode {
-            body.append(encodeToEncoder(props))
+            body.append(JCCodableMacro.encodeToEncoder(props))
         }
 
         guard !body.isEmpty else { return [] }
 
         /// 访问级别跟类型走
-        let access = accessLevel(of: declaration)
-
+        let access = JCCodableMacro.accessLevel(of: declaration)
         let source = """
         \(access)extension \(typeName) {
         \(body.joined(separator: "\n\n"))
@@ -121,11 +170,17 @@ public struct JCCodableMacro: ExtensionMacro {
         """
         let decl: DeclSyntax = "\(raw: source)"
         guard let ext = decl.as(ExtensionDeclSyntax.self) else { return [] }
-        return [ext]
-    }
 
-    
-    
+        // 一致性单独一个 extension ——
+        //
+        // ⚠️ 带访问级别的 extension 不能声明协议一致性
+        //    （"public modifier cannot be used with extensions that declare protocol conformances"）。
+        guard let conformance else { return [ext] }
+        let conformanceSource = "extension \(typeName): \(conformance) { }"
+        let conformanceDecl: DeclSyntax = "\(raw: conformanceSource)"
+        guard let conformanceExt = conformanceDecl.as(ExtensionDeclSyntax.self) else { return [ext] }
+        return [ext, conformanceExt]
+    }
 }
 
 // MARK: - 用户自己声明的 witness
@@ -166,7 +221,7 @@ extension JCCodableMacro {
 // MARK: - Decode
 extension JCCodableMacro {
     
-    private static func initFromDecoder(_ props: [ClassifiedProperty], typeName: String, didFinishMapping: Bool) -> String {
+    fileprivate static func initFromDecoder(_ props: [ClassifiedProperty], typeName: String, didFinishMapping: Bool) -> String {
         
         let lines = props.map { p -> String in
             
@@ -249,7 +304,7 @@ extension JCCodableMacro {
     }
 
     /// 生成别名兜底调用：`decoder.jcDecodeAliasInt(aliases: ["user_id"])`
-    private static func aliasCall(_ p: ClassifiedProperty) -> String {
+    fileprivate static func aliasCall(_ p: ClassifiedProperty) -> String {
         let list = "[" + p.aliases.map { "\"\($0)\"" }.joined(separator: ", ") + "]"
         let coercion = coercionArgument(p)
         switch p.decodeType {
@@ -283,7 +338,7 @@ extension JCCodableMacro {
 // MARK: - Encode
 extension JCCodableMacro {
     
-    private static func encodeToEncoder(_ props: [ClassifiedProperty]) -> String {
+    fileprivate static func encodeToEncoder(_ props: [ClassifiedProperty]) -> String {
         let lines = props.map { p -> String in
             let key = ".\(p.codingKeyName)"
             if p.formatExpr != nil {
@@ -309,7 +364,7 @@ extension JCCodableMacro {
 // MARK: - CodingKeys
 extension JCCodableMacro {
     
-    private static func codingKeysDecl(_ props: [ClassifiedProperty]) -> String {
+    fileprivate static func codingKeysDecl(_ props: [ClassifiedProperty]) -> String {
         let cases = props.map { "        case \($0.name)" }.joined(separator: "\n")
         return """
             enum CodingKeys: String, CodingKey {
@@ -324,7 +379,7 @@ extension JCCodableMacro {
 extension JCCodableMacro {
 
     /// extension 的访问级别：跟类型走（public 类型的协议 witness 必须 public）
-    private static func accessLevel(of declaration: some DeclGroupSyntax) -> String {
+    fileprivate static func accessLevel(of declaration: some DeclGroupSyntax) -> String {
         for modifier in declaration.modifiers {
             switch modifier.name.tokenKind {
             case .keyword(.public), .keyword(.open):
@@ -344,7 +399,7 @@ extension JCCodableMacro {
 extension JCCodableMacro {
 
     /// `@JCFormat` 的常量：提升成 `static let`
-    private static func formatConstantsDecl(_ props: [ClassifiedProperty]) -> String {
+    fileprivate static func formatConstantsDecl(_ props: [ClassifiedProperty]) -> String {
         let lines = props.compactMap { p -> String? in
             guard let fmt = p.formatExpr else { return nil }
             return "        private static let \(formatConstantName(p)): JCFormat = \(fmt)"
@@ -356,7 +411,7 @@ extension JCCodableMacro {
     }
 
     /// 强转规则的常量：private static let jcCoerce<属性名>: any JCCoercionRule = …
-    private static func coercionConstantsDecl(_ props: [ClassifiedProperty]) -> String {
+    fileprivate static func coercionConstantsDecl(_ props: [ClassifiedProperty]) -> String {
         let lines = props.compactMap { p -> String? in
             guard case .rule(let expr) = p.coercion else { return nil }
             return "        private static let \(coercionConstantName(p)): JCCoercion = \(expr)"
@@ -368,7 +423,7 @@ extension JCCodableMacro {
     }
 
     /// 强转常量的名字：jcCoerce<属性名>（如 jcCoerceAge）
-    private static func coercionConstantName(_ p: ClassifiedProperty) -> String {
+    fileprivate static func coercionConstantName(_ p: ClassifiedProperty) -> String {
         let name = p.name
         return "jcCoerce" + name.prefix(1).uppercased() + String(name.dropFirst())
     }
@@ -377,7 +432,7 @@ extension JCCodableMacro {
     ///
     /// `JCAny` 字段和带 `@JCFormat` 的字段不带这个参数 ——
     /// 前者本来就是「任意 JSON」，后者的转换由格式决定。
-    private static func coercionArgument(_ p: ClassifiedProperty) -> String {
+    fileprivate static func coercionArgument(_ p: ClassifiedProperty) -> String {
         switch p.decodeType {
         case .any, .anyObject, .anyArray, .formatted:
             return ""
@@ -393,7 +448,7 @@ extension JCCodableMacro {
     }
 
     /// 格式常量的名字：jcFmt<属性名>（如 jcFmtCreatedAt）
-    private static func formatConstantName(_ p: ClassifiedProperty) -> String {
+    fileprivate static func formatConstantName(_ p: ClassifiedProperty) -> String {
         let name = p.name
         return "jcFmt" + name.prefix(1).uppercased() + String(name.dropFirst())
     }

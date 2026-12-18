@@ -22,6 +22,33 @@ private func expandJCCodable(_ source: String) throws -> String {
 }
 
 /// 展开 `@JCCodable`，返回生成的代码 + 宏的诊断
+/// 按宏的种类展开（@JCCodable / @JCDecodable / @JCEncodable）
+private func expandMacro(_ source: String, kind: JCMacroKind) throws -> (code: String, diagnostics: [String]) {
+    let file = Parser.parse(source: source)
+    guard let decl = file.statements.first?.item.as(StructDeclSyntax.self) else {
+        Issue.record("源码解析失败：\(source)")
+        return ("", [])
+    }
+    guard let attr = decl.attributes.first?.as(AttributeSyntax.self) else {
+        Issue.record("没找到宏：\(source)")
+        return ("", [])
+    }
+    let context = BasicMacroExpansionContext()
+    let type = IdentifierTypeSyntax(name: .identifier(decl.name.text))
+    let expansions: [ExtensionDeclSyntax]
+    switch kind {
+    case .codable:
+        expansions = try JCCodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
+    case .decodable:
+        expansions = try JCDecodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
+    case .encodable:
+        expansions = try JCEncodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
+    }
+    let code = expansions.map { $0.trimmedDescription }.joined(separator: "\n")
+    let diagnostics = context.diagnostics.map { $0.message }
+    return (code, diagnostics)
+}
+
 private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: String, diagnostics: [String]) {
     let file = Parser.parse(source: source)
     guard let decl = file.statements.first?.item.as(StructDeclSyntax.self) else {
@@ -238,14 +265,16 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     #expect(context.diagnostics.contains { $0.message.contains("只支持 struct / enum") })
 }
 
-@Test func 没声明协议给出明确警告() throws {
+@Test func 没声明协议也能用_宏自己加一致性() throws {
+    // 宏自己加一致性 -> 不用管用户写没写 : Codable
     let result = try expandJCCodableWithDiagnostics("""
     @JCCodable
     struct User {
         var name: String = ""
     }
     """)
-    #expect(result.diagnostics.contains { $0.contains("需要类型声明") })
+    #expect(!result.diagnostics.contains { $0.contains("需要类型声明") })
+    #expect(result.code.contains("extension User: JCCodable"))
 }
 
 // ============================================================================
@@ -271,15 +300,15 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     #expect(code.contains("try c.encode(self.name, forKey: .name)"))
 }
 
-@Test func 没有可选字段也没有格式_不生成encode() throws {
-    // 没有可选字段、也没有 @JCFormat -> 交给编译器合成（行为一样，没必要生成）
+@Test func 宏总是生成encode_可选字段统一写null() throws {
+    // 有 @JCEncodable 的一致性在，encode(to:) 必须由宏生成（编译器合成的会省略 nil）
     let code = try expandJCCodable("""
     @JCCodable
     struct Plain: Codable {
         var name: String = ""
     }
     """)
-    #expect(!code.contains("func encode(to"))
+    #expect(code.contains("func encode(to"))
 }
 
 // ============================================================================
@@ -315,8 +344,8 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     }
     """)
     #expect(!code.contains("init(from decoder: Decoder)"))
-    // 没有可选字段也没有格式 -> 编码交给编译器合成
-    #expect(!code.contains("func encode(to"))
+    // 编码还是宏生成的
+    #expect(code.contains("func encode(to"))
     #expect(diagnostics.contains { $0.contains("检测到你写了 init(from:)") })
 }
 
@@ -339,4 +368,68 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     #expect(!code.contains("func encode(to"))
     // CodingKeys 还是要生成的
     #expect(code.contains("enum CodingKeys"))
+}
+
+// ============================================================================
+// 三个宏：生成什么 + 遵循哪个协议
+// ============================================================================
+
+@Test func JCCodable宏生成解码和编码_遵循JCCodable() throws {
+    let (code, _) = try expandMacro("""
+    @JCCodable
+    struct User {
+        var name: String = ""
+    }
+    """, kind: .codable)
+    #expect(code.contains("init(from decoder: Decoder)"))
+    #expect(code.contains("func encode(to e: Encoder)"))
+    #expect(code.contains("extension User: JCCodable"))
+}
+
+@Test func JCDecodable宏只生成解码_遵循JCDecodable() throws {
+    let (code, _) = try expandMacro("""
+    @JCDecodable
+    struct User {
+        var name: String = ""
+    }
+    """, kind: .decodable)
+    #expect(code.contains("init(from decoder: Decoder)"))
+    #expect(!code.contains("func encode(to e: Encoder)"))
+    #expect(code.contains("extension User: JCDecodable"))
+}
+
+@Test func JCEncodable宏只生成编码_遵循JCEncodable() throws {
+    let (code, _) = try expandMacro("""
+    @JCEncodable
+    struct User {
+        var name: String = ""
+    }
+    """, kind: .encodable)
+    #expect(!code.contains("init(from decoder: Decoder)"))
+    #expect(code.contains("func encode(to e: Encoder)"))
+    #expect(code.contains("extension User: JCEncodable"))
+}
+
+@Test func 用户自己声明了我们的协议_宏不重复加() throws {
+    let (code, _) = try expandMacro("""
+    @JCCodable
+    struct User: JCCodable {
+        var name: String = ""
+    }
+    """, kind: .codable)
+    // 用户声明过了 -> 宏不再加一致性（否则报 redundant conformance）
+    #expect(!code.contains("extension User: JCCodable"))
+    #expect(code.contains("init(from decoder: Decoder)"))
+}
+
+@Test func public类型的一致性单独一个扩展() throws {
+    // 带访问级别的 extension 不能声明协议一致性 —— 一致性要单独一个
+    let (code, _) = try expandMacro("""
+    @JCCodable
+    public struct User {
+        var name: String = ""
+    }
+    """, kind: .codable)
+    #expect(code.contains("public extension User"))
+    #expect(code.contains("extension User: JCCodable"))
 }

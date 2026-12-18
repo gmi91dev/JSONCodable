@@ -13,6 +13,8 @@ import SwiftSyntaxMacros
 struct JCCodablePlugin: CompilerPlugin {
     let providingMacros: [Macro.Type] = [
         JCCodableMacro.self,
+        JCDecodableMacro.self,
+        JCEncodableMacro.self,
         JCFormatMacro.self,
         JCIgnoredMacro.self,
         JCAliasMacro.self,

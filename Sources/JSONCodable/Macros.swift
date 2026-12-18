@@ -11,8 +11,27 @@
 import Foundation
 
 /// 核心宏：为类型生成容错的 `init(from:)` / `encode(to:)` / `CodingKeys`
-@attached(extension, names: arbitrary)
+///
+/// 类型**自动遵循 `JCCodable`** —— 不用自己写 `: Codable`，宏也不需要去猜
+/// 你的继承列表里写的是什么（协议间接遵循也能正常工作）。
+///
+/// ```swift
+/// @JCCodable
+/// struct Order {
+///     var id: String = ""
+///     var age: Int = 0
+/// }
+/// ```
+@attached(extension, names: arbitrary, conformances: JCCodable)
 public macro JCCodable() = #externalMacro(module: "JSONCodableMacros", type: "JCCodableMacro")
+
+/// 只解码：为类型生成容错的 `init(from:)` / `CodingKeys`，类型自动遵循 `JCDecodable`
+@attached(extension, names: arbitrary, conformances: JCDecodable)
+public macro JCDecodable() = #externalMacro(module: "JSONCodableMacros", type: "JCDecodableMacro")
+
+/// 只编码：为类型生成 `encode(to:)` / `CodingKeys`，类型自动遵循 `JCEncodable`
+@attached(extension, names: arbitrary, conformances: JCEncodable)
+public macro JCEncodable() = #externalMacro(module: "JSONCodableMacros", type: "JCEncodableMacro")
 
 /// 给属性声明格式。**空展开**，真正的处理在 `@JCCodable` 里。
 /// - 必须配合 `@JCCodable` 使用，否则不生效（也不报错）。

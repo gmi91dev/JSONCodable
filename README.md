@@ -10,8 +10,8 @@
 **自动兜底**（缺失、null、类型漂移、非法枚举），同时保持与 `JSONDecoder` / `JSONEncoder` 完全兼容。
 
 ```swift
-@JCCodable
-struct Person: Codable {
+@JCCodable                      // 类型自动遵循 JCCodable，不用写 : Codable
+struct Person {
     var name: String = ""
     var age: Int = 0
     // 无初始值 = 必填

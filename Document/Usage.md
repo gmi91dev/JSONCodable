@@ -67,7 +67,19 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 
 - `enum CodingKeys`（没自己写的话）
 - `init(from:)` —— 容错解码
-- `encode(to:)` —— 仅当有 `@JCFormat` 时才生成，否则交给编译器合成
+- `encode(to:)` —— 宏自己生成（可选字段写 null）
+- 类型自动遵循 `JCCodable` —— **不用再写 `: Codable`**（写了也兼容）
+
+### 三个宏 / 三个协议
+
+| 宏 | 生成 | 类型自动遵循 |
+|---|---|---|
+| `@JCCodable` | `init(from:)` + `encode(to:)` + `CodingKeys` | `JCCodable`（解码 + 编码） |
+| `@JCDecodable` | `init(from:)` + `CodingKeys` | `JCDecodable`（只解码） |
+| `@JCEncodable` | `encode(to:)` + `CodingKeys` | `JCEncodable`（只编码） |
+
+一致性是**宏自己加的** —— 不用管你写没写 `: Codable`、写的是哪个协议
+（通过协议间接遵循 `Codable` 也能正常获得容错解码）。
 
 **宏本身不添加协议遵循** —— 类型仍需要自己声明 `Decodable` / `Codable`。
 
@@ -806,7 +818,7 @@ let array = try people.toArray(encoder: encoder)
 |---|---|
 | **模型必须在文件作用域** | `@JCCodable` 不能在函数内的局部类型上用（依附宏生成 extension） |
 | **只支持 struct / enum** | class 的 `init(from:)` 不能在 extension 里声明 —— 用 `@JCCodable` 会给出编译期警告 |
-| **必须声明协议** | 类型要写 `: Codable` / `: Decodable` / `: Encodable`，否则宏只生成 `CodingKeys` 并给出警告 |
+| **协议由宏加** | 宏会加 `JCCodable` / `JCDecodable` / `JCEncodable` 一致性 —— 不用写 `: Codable`；写了也兼容。自己显式写了我们的协议时，宏不会再加一遍（避免 redundant conformance） |
 | `let` 属性不参与编解码 | 它是常量（已有初始值就是初始化完成），要参与就写 `var` |
 | `@JCFormat` / `@JCIgnored` / `@JCAlias` 必须配合 `@JCCodable` | 它们是空宏，单独写不生效也不报错 |
 | 属性注解必须写在**类型体内** | 写在 extension 里宏看不到 |
