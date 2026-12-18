@@ -817,7 +817,7 @@ let array = try people.toArray(encoder: encoder)
 | 限制 | 说明 |
 |---|---|
 | **模型必须在文件作用域** | `@JCCodable` 不能在函数内的局部类型上用（依附宏生成 extension） |
-| **只支持 struct / enum** | class 的 `init(from:)` 不能在 extension 里声明 —— 用 `@JCCodable` 会给出编译期警告 |
+| **只支持 struct** | class / enum 上用 `@JCCodable` 是**编译错误**（不生成代码）。class 的 `init(from:)` 不能在 extension 里声明；**枚举不用宏** —— 直接写 `enum E: String, JCDecodable`（raw-value 枚举的 Codable 由 `RawRepresentable` 合成提供） |
 | **协议由宏加** | 宏会加 `JCCodable` / `JCDecodable` / `JCEncodable` 一致性 —— 不用写 `: Codable`；写了也兼容。自己显式写了我们的协议时，宏不会再加一遍（避免 redundant conformance） |
 | `let` 属性不参与编解码 | 它是常量（已有初始值就是初始化完成），要参与就写 `var` |
 | `@JCFormat` / `@JCIgnored` / `@JCAlias` 必须配合 `@JCCodable` | 它们是空宏，单独写不生效也不报错 |

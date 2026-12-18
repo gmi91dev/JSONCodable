@@ -72,3 +72,26 @@ public struct PublicJCModel {
     let v = try JSONDecoder().decode(PublicJCModel.self, from: Data(#"{"name":"x"}"#.utf8))
     #expect(v.name == "x")
 }
+
+// ============================================================================
+// 枚举：直接遵循协议（不用宏）
+// ============================================================================
+
+enum ProtoGender: String, JCCodable { case male, female }
+enum ProtoLevel: Int, JCDecodable { case low = 1, high = 2 }
+enum ProtoChannel: String, JCEncodable { case alipay, wechat }
+
+struct ProtoWrap: Decodable {
+    var gender: ProtoGender = .male
+    var level: ProtoLevel = .low
+}
+
+@Test func 枚举直接遵循协议就能用() throws {
+    let w = try JSONDecoder().decode(ProtoWrap.self, from: Data(#"{"gender":"female","level":1}"#.utf8))
+    #expect(w.gender == .female)
+    #expect(w.level == .low)
+
+    #expect(try ProtoGender.female.toJSONString() == "\"female\"")
+    #expect(try ProtoChannel.alipay.toJSONString() == "\"alipay\"")
+    #expect(try JSONDecoder().decode(ProtoLevel.self, from: Data("2".utf8)) == .high)
+}

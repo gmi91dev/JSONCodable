@@ -125,15 +125,25 @@ enum JCCodableExpansion {
                                             "检测到你写了 encode(to:)：宏不再生成编码代码 —— 统一编码语义（可选字段写 null、@JCFormat 转换）对这个方法不生效")))
         }
 
-        // 类型必须是 struct / enum
+        // 类型必须是 struct —— class / enum 用了就是错误用法，直接报编译错误、不生成代码
         //
-        // ⚠️ class 的 init(from:) 不能在 extension 里声明（编译器会报
-        //    "designated initializer cannot be declared in an extension"），
-        //    这里直接说清楚，别让用户去猜。
+        // ⚠️ class 的 init(from:) 不能在 extension 里声明（编译器也会报
+        //    "designated initializer cannot be declared in an extension"）。
+        //
+        // ⚠️ enum 没有存储属性 —— 宏生成的 CodingKeys 会是空枚举，本来就编译不过；
+        //    raw-value 枚举的 Codable 由 RawRepresentable 合成提供，直接写
+        //    `enum E: String, JCDecodable` 就行（不需要宏）。
         if declaration.is(ClassDeclSyntax.self) {
             context.diagnose(Diagnostic(node: Syntax(declaration),
-                                        message: MacroExpansionWarningMessage(
-                                            "@JCCodable 只支持 struct / enum：class 的 init(from:) 不能在 extension 里声明")))
+                                        message: MacroExpansionErrorMessage(
+                                            "@JCCodable 只支持 struct：class 的 init(from:) 不能在 extension 里声明")))
+            return []
+        }
+        if declaration.is(EnumDeclSyntax.self) {
+            context.diagnose(Diagnostic(node: Syntax(declaration),
+                                        message: MacroExpansionErrorMessage(
+                                            "@JCCodable 只支持 struct：枚举直接遵循 JCDecodable / JCEncodable / JCCodable 协议即可，不需要宏")))
+            return []
         }
 
         // 5. 生成

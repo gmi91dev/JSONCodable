@@ -25,28 +25,40 @@ private func expandJCCodable(_ source: String) throws -> String {
 /// 按宏的种类展开（@JCCodable / @JCDecodable / @JCEncodable）
 private func expandMacro(_ source: String, kind: JCMacroKind) throws -> (code: String, diagnostics: [String]) {
     let file = Parser.parse(source: source)
-    guard let decl = file.statements.first?.item.as(StructDeclSyntax.self) else {
+    let item = file.statements.first?.item
+    let context = BasicMacroExpansionContext()
+    let expansions: [ExtensionDeclSyntax]
+    if let decl = item?.as(StructDeclSyntax.self),
+       let attr = decl.attributes.first?.as(AttributeSyntax.self) {
+        expansions = try expand(kind, attr, decl, name: decl.name.text, context)
+    } else if let decl = item?.as(EnumDeclSyntax.self),
+              let attr = decl.attributes.first?.as(AttributeSyntax.self) {
+        expansions = try expand(kind, attr, decl, name: decl.name.text, context)
+    } else {
         Issue.record("源码解析失败：\(source)")
         return ("", [])
-    }
-    guard let attr = decl.attributes.first?.as(AttributeSyntax.self) else {
-        Issue.record("没找到宏：\(source)")
-        return ("", [])
-    }
-    let context = BasicMacroExpansionContext()
-    let type = IdentifierTypeSyntax(name: .identifier(decl.name.text))
-    let expansions: [ExtensionDeclSyntax]
-    switch kind {
-    case .codable:
-        expansions = try JCCodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
-    case .decodable:
-        expansions = try JCDecodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
-    case .encodable:
-        expansions = try JCEncodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
     }
     let code = expansions.map { $0.trimmedDescription }.joined(separator: "\n")
     let diagnostics = context.diagnostics.map { $0.message }
     return (code, diagnostics)
+}
+
+private func expand<D: DeclGroupSyntax>(
+    _ kind: JCMacroKind,
+    _ attr: AttributeSyntax,
+    _ decl: D,
+    name: String,
+    _ context: BasicMacroExpansionContext
+) throws -> [ExtensionDeclSyntax] {
+    let type = IdentifierTypeSyntax(name: .identifier(name))
+    switch kind {
+    case .codable:
+        return try JCCodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
+    case .decodable:
+        return try JCDecodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
+    case .encodable:
+        return try JCEncodableMacro.expansion(of: attr, attachedTo: decl, providingExtensionsOf: type, conformingTo: [], in: context)
+    }
 }
 
 private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: String, diagnostics: [String]) {
@@ -242,7 +254,7 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     #expect(!code.contains("cache"))
 }
 
-@Test func class模型给出明确警告() throws {
+@Test func class模型给出明确错误() throws {
     let file = Parser.parse(source: """
     @JCCodable
     class User: Codable {
@@ -262,7 +274,7 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
         conformingTo: [],
         in: context
     )
-    #expect(context.diagnostics.contains { $0.message.contains("只支持 struct / enum") })
+    #expect(context.diagnostics.contains { $0.message.contains("只支持 struct") })
 }
 
 @Test func 没声明协议也能用_宏自己加一致性() throws {
@@ -432,4 +444,19 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     """, kind: .codable)
     #expect(code.contains("public extension User"))
     #expect(code.contains("extension User: JCCodable"))
+}
+
+// ============================================================================
+// 枚举：不该用宏 —— 直接遵循协议
+// ============================================================================
+
+@Test func 枚举用宏_编译错误不生成代码() throws {
+    let (code, diagnostics) = try expandMacro("""
+    @JCCodable
+    enum Gender: String, Codable {
+        case male, female
+    }
+    """, kind: .codable)
+    #expect(diagnostics.contains { $0.contains("只支持 struct") })
+    #expect(code.isEmpty)
 }
