@@ -374,3 +374,39 @@ struct OptDictAliasEstate: Codable {
     let e = try JSONDecoder().decode(OptDictAliasEstate.self, from: Data(json.utf8))
     #expect(e.map == nil)
 }
+
+// ============================================================================
+// 嵌套容错：明细要指出内层是哪个位置
+// ============================================================================
+
+@JCCodable
+struct NestedDict: Codable {
+    var dictOfArrays: [String: [Int]] = [:]
+    var arrayOfDicts: [[String: Int]] = []
+}
+
+@Test func 嵌套字典的明细指出内层位置() throws {
+    let c = ReportCollector(level: .info)
+    let json = #"{"dictOfArrays":{"a":[1,"x"]}}"#
+    _ = try JCDecoder(collector: c).decode(NestedDict.self, from: Data(json.utf8))
+
+    let field = c.fields.first { $0.propertyName == "dictOfArrays" }
+    #expect(field?.type == .fallback(.invalidItems))
+    #expect(field?.detail == "key a → 第 2 个元素：类型不对，期望 Int")
+}
+
+@Test func 嵌套数组的明细指出内层位置() throws {
+    let c = ReportCollector(level: .info)
+    let json = #"{"arrayOfDicts":[{"a":1},{"b":"x"}]}"#
+    _ = try JCDecoder(collector: c).decode(NestedDict.self, from: Data(json.utf8))
+
+    let field = c.fields.first { $0.propertyName == "arrayOfDicts" }
+    #expect(field?.type == .fallback(.invalidItems))
+    #expect(field?.detail == "第 2 个元素 → key b：类型不对，期望 Int")
+}
+
+@Test func 嵌套坏了整个外层降级() throws {
+    let json = #"{"dictOfArrays":{"a":[1,"x"]}}"#
+    let e = try JSONDecoder().decode(NestedDict.self, from: Data(json.utf8))
+    #expect(e.dictOfArrays.isEmpty)
+}

@@ -45,6 +45,29 @@ enum JCDecodeFailure {
     case invalidItems(detail: String)
 }
 
+/// 解码错误里的 codingPath
+func jcErrorCodingPath(_ error: Error) -> [CodingKey] {
+    guard let e = error as? DecodingError else { return [] }
+    switch e {
+    case .typeMismatch(_, let ctx), .valueNotFound(_, let ctx), .keyNotFound(_, let ctx), .dataCorrupted(let ctx):
+        return ctx.codingPath
+    @unknown default:
+        return []
+    }
+}
+
+/// 错误里比元素自身更深的路径 —— 内层是哪个元素、哪个 key
+///
+/// 例：`{"map": {"a": [1, "x"]}}` -> `["a"]` 是外层 key，`第 2 个元素` 是内层位置。
+func jcInnerPath(_ error: Error, after base: [CodingKey]) -> [String] {
+    let path = jcErrorCodingPath(error)
+    guard path.count > base.count else { return [] }
+    return path.dropFirst(base.count).map { key in
+        if let index = key.intValue { return "第 \(index + 1) 个元素" }
+        return "key \(key.stringValue)"
+    }
+}
+
 /// 把解码错误转成一句人话
 func jcErrorReason(_ error: Error) -> String {
     guard let e = error as? DecodingError else { return "解不出来" }
@@ -120,7 +143,8 @@ extension KeyedDecodingContainer {
             do {
                 _ = try Element(from: elementDecoder)
             } catch {
-                problems.append("第 \(index + 1) 个元素：\(jcErrorReason(error))")
+                let path = ["第 \(index + 1) 个元素"] + jcInnerPath(error, after: elementDecoder.codingPath)
+                problems.append(path.joined(separator: " → ") + "：\(jcErrorReason(error))")
             }
             index += 1
         }
@@ -201,7 +225,8 @@ extension KeyedDecodingContainer {
             do {
                 _ = try Value(from: valueDecoder)
             } catch {
-                problems.append("key \(targetKey)：\(jcErrorReason(error))")
+                let path = ["key \(targetKey)"] + jcInnerPath(error, after: valueDecoder.codingPath)
+                problems.append(path.joined(separator: " → ") + "：\(jcErrorReason(error))")
             }
         }
         return problems.isEmpty ? nil : problems.joined(separator: "\n")

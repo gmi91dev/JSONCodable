@@ -673,6 +673,7 @@ let person = try JCDecoder(collector: report).decode(Person.self, atPath: "data.
 | 集合里有元素坏 | `第 2 个元素：类型不对，期望 String` |
 | 字典里有条目坏 | `key 2：类型不对，期望 Int` |
 | 字典 key 转不成目标类型 | `key "x"：转不成 Int` |
+| 嵌套容器里内层坏 | `key a → 第 2 个元素：类型不对，期望 Int`（内层位置也说清） |
 | key 缺失 / 值为 null | 没有明细（本来就没有原始值） |
 
 ### 报告级别
