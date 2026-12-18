@@ -418,7 +418,7 @@ extension Person {
         self.name   = c.jcDecodeString(forKey: .name, default: "")
         self.age    = c.jcDecodeInt(forKey: .age, default: 0)
         self.gender = c.jcDecodeValue(Gender.self, forKey: .gender, default: .unknown)
-        self.id     = try c.jcDecodeRequired(String.self, forKey: .id)
+        self.id     = try c.jcDecodeRequiredString(forKey: .id)
     }
 }
 ```
@@ -525,7 +525,7 @@ public struct FieldReport: CustomStringConvertible {
         }
     }
 
-    /// 值的文本表示（可选值不带 Optional(...) 外壳）
+    /// 值的文本表示（String(describing: value)；可选属性目前可能带 Optional(...) 外壳）
     public var displayValue: String
 }
 
@@ -712,11 +712,12 @@ response.extra.mapValues(\.rawValue)
 
 | 属性类型 | 宏生成的调用 |
 |---|---|
-| `JCAny` | `container.jcDecodeAny(forKey: .x) ?? .null` |
-| `[String: JCAny]` | `container.jcDecodeAnyObject(forKey: .x) ?? [:]` |
-| `[JCAny]` | `container.jcDecodeAnyArray(forKey: .x) ?? []` |
+| `JCAny` | `c.jcDecodeAny(forKey: .x, default: .null)` |
+| `[String: JCAny]` | `c.jcDecodeAnyObject(forKey: .x, default: [:])` |
+| `[JCAny]` | `c.jcDecodeAnyArray(forKey: .x, default: [])` |
 
-因为 `JCAny` 本身是 `Codable`，**编译器仍能正常合成 `Encodable`** —— 宏不需要生成 `encode(to:)`。
+这些 helper 负责容错取值；编码侧仍由 `@JCCodable` 统一生成 `encode(to:)`（与 `JCAny` 是否 `Codable` 无关），
+可选字段 `nil` 会写 `null`。
 
 ### 6.5.7 容错规则
 
@@ -748,7 +749,7 @@ response.extra.mapValues(\.rawValue)
 **类型强转默认关闭**（用户定）：类型不符就是类型不符 —— 用属性初始值，必填字段抛错。
 要在某个属性上强转，标 `@JCCoerce`，**规则必传**：
 `.scalar`（标量互转，含所有整型 —— `Int8` … `UInt64`，越界按类型不符处理）/
-`.stringifiedJSON`（字符串化二次解析）/ `.custom(规则)`（自己的规则）。
+`.stringifiedJSON`（字符串化二次解析）/ `.scalarAndStringifiedJSON`（两样都要）/ `.custom(规则)`（自己的规则）。
 
 适用范围：`JCAny` 字段和带 `@JCFormat` 的字段**不吃** `@JCCoerce` ——
 前者本来就是「任意 JSON」，后者的转换由格式决定。
@@ -2074,9 +2075,9 @@ struct Person: Codable {
 extension Person {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.first    = try c.jcDecodeValue(String.self, forKey: .first) ?? ""
-        self.last     = try c.jcDecodeValue(String.self, forKey: .last) ?? ""
-        self.fullName = try c.jcDecodeValue(String.self, forKey: .fullName) ?? ""
+        self.first    = c.jcDecodeString(forKey: .first, default: "")
+        self.last     = c.jcDecodeString(forKey: .last, default: "")
+        self.fullName = c.jcDecodeString(forKey: .fullName, default: "")
         // ← 追加
         didFinishMapping()
     }
@@ -2155,7 +2156,7 @@ public func decode<T: Decodable>(_ type: T.Type, atPath path: String = "", from 
 内部 `jcDecodeAtPath` 取根 `Decoder` 后，用 `superDecoder(forKey:)` 逐层下钻，最后一层 `decode` 目标类型；
 不给 `JSONDecoder` / `Decodable` 加扩展。
 
-**解码作用域**：整个下钻过程套在 `JCDecodeScope.with(self, collector: collector)` 里 ——
+**解码作用域**：整个下钻过程套在 `JCDecodeScope.with(decoder, collector: collector)` 里（`decoder` 是 `JCDecoder` 里保存的 `JSONDecoder`）——
 包装层场景（`{"code":0,"data":{...}}`）也能拿到逐字段报告，和普通解码一致。
 不传 `collector` 时行为与没有报告功能时完全一致。
 
@@ -2346,7 +2347,7 @@ targets: [
 ### 9.2 分发方式：SPM
 
 ```swift
-.package(url: "https://github.com/<org>/JSONCodable.git", from: "0.2.0")
+.package(url: "https://github.com/<org>/JSONCodable.git", from: "0.2.1")
 ```
 
 消费者零配置：宏插件由 SwiftPM 自动编译，不需要任何 flag。

@@ -45,7 +45,7 @@ let person = try JCDecoder().decode(Person.self, from: data)
 | **编码** | 可选字段 `nil` 写 `null`（不是省略）；编码失败直接抛错；`JCEncoder` / `toJSONString` / `toJSONData` / `toDictionary` / `toArray` |
 | **双向转换** | 解码与编码对称，格式化与转换器两个方向都生效 |
 | **嵌套路径提取** | `JCDecoder().decode(User.self, atPath: "data.user", from: data)` |
-| **统一入口** | `JCDecoder`（decoder + 收集器 + 路径） / `JCEncoder`（encoder + 输出格式）；不对 Foundation 的类型做扩展 |
+| **统一入口** | `JCDecoder`（decoder + 收集器 + 路径） / `JCEncoder`（encoder + 输出格式）；不对 `JSONDecoder` / `JSONEncoder` / `Decodable` 加扩展（有 `Encodable` 便捷方法和供宏使用的容器 helper） |
 | **字符串化 JSON** | 顶层是字符串时自动展开一层；字段级二次解析需 `@JCCoerce(.stringifiedJSON)` |
 | **性能** | 干净数据约为原生 `Codable` 的 1.6×；编码与原生基本持平 |
 
@@ -65,7 +65,7 @@ let person = try JCDecoder().decode(Person.self, from: data)
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.2.0"),
+    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.2.1"),
 ]
 ```
 

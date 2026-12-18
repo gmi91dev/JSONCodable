@@ -28,7 +28,7 @@ JSONCodable 是一个基于 Swift 宏的容错 JSON 编解码库。它生成的 
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.2.0"),
+    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.2.1"),
 ]
 ```
 
@@ -722,7 +722,7 @@ report.fields.first { $0.propertyName == "age" }   // 按字段名 / codingPath 
 > ⚠️ `FieldReport.value` 是 `Any?`（模型里的值可能是任意类型）—— 只适合给人看，
 > 直接 JSON 序列化时 `true` 会被 `NSNumber` 变成 `1`。
 > `FieldReport` **不是 `Sendable`**，不要跨并发域传递。
-> 取值的文本用 `displayValue`（直接插值 `value` 会带 `Optional(...)` 外壳）。
+> 取值的文本用 `displayValue`。它内部是 `String(describing: value)` —— 可选属性目前仍可能显示成 `Optional("...")`，这是已知的展示问题（不影响取值本身）。
 > `codingPath` 是 JSON 路径（数组元素带下标，如 `houses[0].city`）；
 > `modelName` 是归属的模型名。
 
