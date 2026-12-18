@@ -19,7 +19,7 @@
 | 6.6 | [编码侧与双向转换](#六六编码侧与双向转换) | JSON ↔ 对象 |
 | 7 | [能力二：Key 映射](#七能力二key-映射) | `CodingKeys` / 全局策略 / 别名 |
 | 8 | [能力三：值转换器](#八能力三值转换器) | 自定义转换 |
-| 8.5 | [枚举支持](#八五枚举支持) | 零配置 |
+| 8.5 | [枚举支持](#八五枚举支持) | 属性零标注 |
 | 8.6 | [格式化支持](#八六格式化支持日期--数值) | `@JCFormat` + 快速日期解析 |
 | 8.7 | [字段排除](#八七字段排除) | `@JCIgnored` / lazy / 计算属性 |
 | 8.8 | [解码后回调](#八八解码后回调-didfinishmapping) | `didFinishMapping()` |
@@ -61,10 +61,12 @@ Swift 的 `Codable` 合成是严格的 —— 任何一项不符合预期，整�
 
 `@JCCodable` 宏在**编译期**生成容错的 `init(from:)` / `encode(to:)`：
 
-- 字段缺失 / null / 类型漂移 / 非法枚举 → 用**属性初始值**兜底
+- 字段缺失 / null / 类型不符 / 非法枚举 → 用**属性初始值**兜底
 - 属性初始值就是默认值；没有初始值 = 必填（缺失抛错）
-- 生成的是标准 `Codable` —— `JSONDecoder` / `JSONEncoder` 直接可用
-- 干净数据下性能接近原生
+- **默认不强转**；要强转就标 `@JCCoerce`（规则必传）
+- 集合 / 字典里有内容坏掉 → 整体降级（不静默跳过坏元素）
+- 生成的是标准 `Codable`；库提供 `JCDecoder` / `JCEncoder` 作为统一入口，底层仍是 Foundation
+- 干净数据约原生 1.6×（嵌套模型 + 数组 + 字典）；编码基本持平
 
 ---
 
@@ -72,19 +74,22 @@ Swift 的 `Codable` 合成是严格的 —— 任何一项不符合预期，整�
 
 ### 2.1 目标
 
-1. **零标注**：模型上写一个类型级注解，属性上什么都不用写
+1. **零标注**：模型上写一个类型级注解，属性上什么都不用写（强转 / 格式 / 别名等扩展能力按需标注）
 2. **属性初始值即默认值**：`var age: Int = 0` 就是"缺失时用 0"
 3. **有初始值 = 可选字段，无初始值 = 必填字段**，语义自然、显式
-4. **永不丢模型**：缺 key / null / 类型漂移 / 非法枚举值，全部降级为默认值
-5. **标准 `JSONDecoder` 就能用**，不引入第二套 API
-6. **性能接近原生**：干净数据下与原生 Codable 持平
-7. **覆盖日常绝大部分场景**：诊断 + Key 映射 + 值转换器
+4. **永不丢模型**：缺 key / null / 类型不符 / 非法枚举值，全部降级为默认值
+5. **标准 `Codable` + 统一入口**：生成的是标准协议实现；库提供 `JCDecoder` / `JCEncoder` 处理收集器、路径与字符串输入，底层仍是 Foundation 的 decoder / encoder
+6. **性能可接受**：干净数据约为原生 1.6×（嵌套模型 + 数组 + 字典），编码基本持平
+7. **覆盖日常绝大部分场景**：诊断 + Key 映射 + 值转换器 + 双入口
 8. **保持零运行时依赖**：不引入第三方运行时库
 
 ### 2.2 非目标（明确不做）
 
 - 不做运行时反射黑魔法
 - **不支持裸 `Any` / `[String: Any]`**（统一用 `JCAny`，见 §6.5.4）
+- 不做默认类型强转（只有标 `@JCCoerce` 的属性才转）
+- 不静默丢弃集合 / 字典里的坏元素（整体降级并给出报告）
+- 不支持 class 用主宏；枚举不用宏，直接遵循协议
 - 不追求大而全的功能完备度
 
 ### 2.3 定位声明
@@ -138,7 +143,7 @@ try ...
 
 ### 3.2 结论
 
-- **宏方案 vs 原生**：干净数据 0.99×（持平），脏数据 2.2×（容错的固有成本）
+- **宏方案 vs 原生**：早期 4 字段基准下干净数据持平，脏数据 2.2×（容错的固有成本）；2026-12-18 复测（嵌套模型 + 数组 + 字典）干净数据约 1.6×，编码基本持平（见 §A.1）
 
 ### 3.3 为什么必须用宏
 
@@ -158,11 +163,11 @@ try ...
 宏知道属性的**静态类型**，可生成专用调用，省掉泛型版里的 `as? T` 动态转换：
 
 ```swift
-// 泛型版（宏不知道类型时的写法）
-self.age = try container.jcDecode(Int.self, forKey: .age) ?? 0
+// 泛型版（宏不知道具体类型时的写法）
+self.age = container.jcDecodeValue(Int.self, forKey: .age, default: 0)
 
 // 类型特化版（宏生成的）
-self.age = try container.jcDecodeInt(forKey: .age) ?? 0
+self.age = container.jcDecodeInt(forKey: .age, default: 0)
 ```
 
 实测快 26%（干净）/ 19%（脏）。这是遮蔽方案做不到的。
@@ -174,10 +179,13 @@ self.age = try container.jcDecodeInt(forKey: .age) ?? 0
 ### 4.1 核心用法
 
 ```swift
+import Foundation
 import JSONCodable
 
+enum Gender: String, JCCodable { case male, female, unknown }
+
 @JCCodable
-struct Person: Decodable {
+struct Person {
     var name: String = ""
     var age: Int = 0
     var gender: Gender = .unknown
@@ -186,16 +194,16 @@ struct Person: Decodable {
     var id: String
 }
 
-// 标准 JSONDecoder 直接可用
-let person = try JSONDecoder().decode(Person.self, from: data)
+// 统一入口（Data / String 都可以）
+let person = try JCDecoder().decode(Person.self, from: data)
 
-// 编码侧
+// 编码侧（失败抛错）
 let json = try person.toJSONString()
-let dict = person.toDictionary()
+let dict = try person.toDictionary()
 
 // 类型未知的字段用 JCAny
 @JCCodable
-struct Response: Decodable {
+struct Response {
     var code: Int = 0
     var data: JCAny = .null
     var extra: [String: JCAny] = [:]
@@ -208,17 +216,18 @@ struct Response: Decodable {
 |---|---|
 | key 存在、类型匹配 | 正常取值 |
 | key 缺失 | 用属性初始值（无初始值 → 抛 `keyNotFound`） |
-| 值为 `null` | 用属性初始值 |
-| 类型不符（`"15"` → Int） | 自动强转：String→Int/Double/Bool、Int↔Double、Bool→Int、Number→String |
-| 非法枚举值 | 用属性初始值（不丢模型） |
+| 值为 `null` | 用属性初始值（无初始值 → 抛 `valueNotFound`） |
+| 类型不符（`"18"` → `Int`） | **默认不强转**：用属性初始值（无初始值 → 抛 `typeMismatch`）；标了 `@JCCoerce(.scalar)` 才按规则转 |
+| 非法枚举值 | 用属性初始值（不丢模型）；原始值类型不符且标了 `@JCCoerce(.scalar)` 时尝试重建 |
 | 子模型整体类型不符 | 子模型降级为默认值（不丢父模型） |
-| 数组元素类型不符 | 该元素用默认值，不影响其他元素 |
+| 集合 / 字典里有元素 / 条目解不出来 | **整体降级**为默认值（没有默认值就用空集合 / 空字典；可选则 nil），不跳过坏元素；报告记 `.fallback(.invalidItems)` + 明细 |
 | 无初始值的属性缺失 | **抛错**（必填字段语义） |
 | 无初始值的属性为 null | **抛错** `valueNotFound` |
-| 无初始值的属性类型转不了 | **抛错** `typeMismatch` |
+| 无初始值的属性类型不符且无法强转 | **抛错** `typeMismatch` |
 | `JCAny` 属性收到任意结构 | 原样接收（不丢模型） |
-| `JCAny` 属性的结构不符 | 按容错规则降级（见 §6.5.7） |
-| 编码时值无法被 JSON 表达（如 `Double.nan`） | `toJSONString()` **抛错**，原因交给调用方 |
+| `JCAny` 的 `arrayValue` / `objectValue` | 严格匹配 —— 不是数组 / 对象就返回 `nil`（不做形状转换） |
+| 编码时值无法被 JSON 表达（如 `Double.nan`） | 抛 `EncodingError`，编码失败不降级、不静默 |
+| 可选字段编码 | `nil` 写 `null`（不是省略） |
 
 ### 4.2.1 必填字段的错误语义
 
@@ -233,90 +242,73 @@ struct Response: Decodable {
 > ⚠️ 之前一律抛 `keyNotFound` —— 后端把字段类型改掉时，用户看到的是
 >    "key 不存在"，排查方向会被直接带偏（去查后端是不是没发这个字段）。
 
-> 注：类型漂移**能强转**时不算错（`"18"` → `Int 18`），必填只管「在不在」。
+> 注：类型不符时默认按 `typeMismatch` 处理；只有标了 `@JCCoerce` 且强转成功时才不算错（`"18"` → `Int 18`）。
 
-### 4.3 完整 API 表面
+### 4.3 主要 API 表面（节选）
 
 ```swift
-// ===== 四个宏 =====
-@attached(extension, names: named(CodingKeys), named(init(from:)), named(encode(to:)))
+// ===== 三个主宏 + 四个属性宏 =====
+@attached(extension, names: arbitrary, conformances: JCCodable)
 public macro JCCodable() = #externalMacro(module: "JSONCodableMacros", type: "JCCodableMacro")
+@attached(extension, names: arbitrary, conformances: JCDecodable)
+public macro JCDecodable() = ...
+@attached(extension, names: arbitrary, conformances: JCEncodable)
+public macro JCEncodable() = ...
 
-// 空展开，真正的处理在 @JCCodable 里
-@attached(peer)
-public macro JCFormat(_ format: JCFormat) = #externalMacro(module: "JSONCodableMacros", type: "JCFormatMacro")
+// 空展开，处理在主宏里；必须配合主宏
+@attached(peer) public macro JCFormat(_ format: JCFormat) = ...
+@attached(peer) public macro JCCoerce(_ rule: JCCoercion) = ...
+@attached(peer) public macro JCIgnored() = ...
+@attached(peer) public macro JCAlias(_ aliases: String...) = ...
 
-// 空展开
-@attached(peer)
-public macro JCIgnored() = #externalMacro(module: "JSONCodableMacros", type: "JCIgnoredMacro")
+// ===== 三个协议 =====
+public protocol JCDecodable: Decodable { init(from decoder: Decoder) throws }
+public protocol JCEncodable: Encodable { func encode(to encoder: Encoder) throws }
+public typealias JCCodable = JCDecodable & JCEncodable
 
-// 空展开
-@attached(peer)
-public macro JCAlias(_ aliases: String...) = #externalMacro(module: "JSONCodableMacros", type: "JCAliasMacro")
-
-// ===== 解码入口（宏生成的代码调用，用户不直接写）=====
-// 每个入口都**返回最终值**（解不到就用默认值兜底），并把处理方式记进报告。
+// ===== 解码 helper（宏生成的代码调用，用户不直接写）=====
 extension KeyedDecodingContainer {
-    // 类型特化（热路径）
+    // 类型特化（热路径）：均带 default / alias / coercion 参数
     func jcDecodeInt(forKey key: Key, default def: @autoclosure () -> Int,
-                     alias: (() -> Int?)? = nil) -> Int
+                     alias: (() -> Int?)? = nil, coercion: JCCoercion? = nil) -> Int
     func jcDecodeString(forKey key: Key, default def: @autoclosure () -> String,
-                         alias: (() -> String?)? = nil) -> String
-    func jcDecodeDouble(forKey key: Key, default def: @autoclosure () -> Double,
-                         alias: (() -> Double?)? = nil) -> Double
-    func jcDecodeFloat(forKey key: Key, default def: @autoclosure () -> Float,
-                       alias: (() -> Float?)? = nil) -> Float
-    func jcDecodeBool(forKey key: Key, default def: @autoclosure () -> Bool,
-                       alias: (() -> Bool?)? = nil) -> Bool
-    // 其它整型（Int8 / Int16 / Int32 / Int64 / UInt …）
-    func jcDecodeInteger<T: BinaryInteger>(forKey key: Key, default def: @autoclosure () -> T,
-                                           alias: (() -> T?)? = nil) -> T
+                        alias: (() -> String?)? = nil, coercion: JCCoercion? = nil) -> String
+    // Double / Float / Bool / Integer<T: BinaryInteger> 同形
 
     // 带格式（@JCFormat 装饰的字段）
     func jcDecodeFormatted<T: Decodable>(_ type: T.Type, forKey key: Key,
                                          default def: @autoclosure () -> T, format: JCFormat,
                                          alias: (() -> T?)? = nil) -> T
 
-    // 统一入口：泛型 + RawRepresentable 特化（靠重载解析）
+    // 通用 / 枚举特化 / 集合 / 字典 / JCAny 都有重载
     func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key,
-                                      default def: @autoclosure () -> T,
-                                      alias: (() -> T?)? = nil) -> T
-    func jcDecodeValue<T>(_ type: T.Type, forKey key: Key, default def: @autoclosure () -> T,
-                          alias: (() -> T?)? = nil) -> T
-        where T: RawRepresentable & Decodable, T.RawValue: Codable
+                                     default def: @autoclosure () -> T,
+                                     alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) -> T
 
-    // 任意 JSON 值
-    func jcDecodeAny(forKey key: Key, default def: @autoclosure () -> JCAny,
-                     alias: (() -> JCAny?)? = nil) -> JCAny
-    func jcDecodeAnyObject(forKey key: Key, default def: @autoclosure () -> [String: JCAny],
-                           alias: (() -> [String: JCAny]?)? = nil) -> [String: JCAny]
-    func jcDecodeAnyArray(forKey key: Key, default def: @autoclosure () -> [JCAny],
-                          alias: (() -> [JCAny]?)? = nil) -> [JCAny]
-
-    // 必填版本（解不到抛错）
-    func jcDecodeRequired<T: Decodable>(_ type: T.Type, forKey key: Key) throws -> T
-    func jcDecodeRequiredString(forKey key: Key) throws -> String
-    func jcDecodeRequiredInt(forKey key: Key) throws -> Int
-    func jcDecodeRequiredDouble(forKey key: Key) throws -> Double
-    func jcDecodeRequiredBool(forKey key: Key) throws -> Bool
-    func jcDecodeRequiredInteger<T: BinaryInteger>(forKey key: Key) throws -> T
-    func jcDecodeRequiredFormatted<T: Decodable>(_ type: T.Type, forKey key: Key,
-                                                 format: JCFormat) throws -> T
+    // 必填版本：解不到时按原因抛错
+    func jcDecodeRequired<T: Decodable>(_ type: T.Type, forKey key: Key,
+                                        alias: (() -> T?)? = nil, coercion: JCCoercion? = nil) throws -> T
+    // RequiredFormatted / RequiredInt / RequiredString / ... 同形
 }
 
 // ===== 解码报告（按次，不传收集器就没有）=====
-public enum ReportLevel: Int, Sendable {
-    case info = 1     // 记录全部字段
-    case debug = 2    // 只记录有问题的字段
-}
+public enum ReportLevel: Int, Sendable { case info = 1; case debug = 2 }
 
 public struct FieldReport: CustomStringConvertible {
     public let propertyName: String
     public let value: Any?
     public let type: HandlingType
+    public let detail: String?
     public let modelName: String
     public let codingPath: [String]
-    public var isProblem: Bool { type != .origin }
+    public var isProblem: Bool          // origin / alias 之外都是问题
+    public var displayValue: String
+
+    public enum HandlingType: Equatable, Sendable {
+        case origin, alias
+        case coerced(from: String)
+        case fallback(FallbackType)
+    }
 }
 
 public final class ReportCollector {
@@ -419,11 +411,14 @@ extension Person {
     }
 
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.name   = try container.jcDecodeString(forKey: .name) ?? ""
-        self.age    = try container.jcDecodeInt(forKey: .age) ?? 0
-        self.gender = try container.jcDecode(Gender.self, forKey: .gender) ?? .unknown
-        self.id     = try container.decode(String.self, forKey: .id)
+        JCDecodeScope.pushModel("Person")
+        defer { JCDecodeScope.popModel() }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+
+        self.name   = c.jcDecodeString(forKey: .name, default: "")
+        self.age    = c.jcDecodeInt(forKey: .age, default: 0)
+        self.gender = c.jcDecodeValue(Gender.self, forKey: .gender, default: .unknown)
+        self.id     = try c.jcDecodeRequired(String.self, forKey: .id)
     }
 }
 ```
@@ -466,11 +461,12 @@ extension Person {
 | `String` | `jcDecodeString(forKey:)` |
 | `Double` / `Float` / `CGFloat` | `jcDecodeDouble(forKey:)` / `jcDecodeFloat(forKey:)` |
 | `Bool` | `jcDecodeBool(forKey:)` |
-| `Date` | `jcDecodeDate(forKey:)`（无 `@JCFormat` 时走标准解码） |
+| `Date` | 有 `@JCFormat` 走 `jcDecodeFormatted`；无格式走通用 `jcDecodeValue`（标准解码） |
 | `JCAny` | `jcDecodeAny(forKey:)` |
 | `[String: JCAny]` | `jcDecodeAnyObject(forKey:)` |
 | `[JCAny]` | `jcDecodeAnyArray(forKey:)` |
-| 其它（枚举、自定义模型、集合） | `jcDecode(T.self, forKey:)` |
+| 集合 / 字典 | `jcDecodeValue` 的集合 / 字典特化重载（`[Element]` / `[String: Value]` / `[Int: Value]`，含可选版本） |
+| 其它（枚举、自定义模型） | `jcDecodeValue(T.self, forKey:...)`（枚举另有 `RawRepresentable` 特化） |
 
 > **不支持裸 `Any`** —— `Any` 不是 `Codable`，会打断 `Encodable` 合成，
 > 且会引入 `NSNumber` 桥接污染（`1` 与 `true` 混淆）。统一用 `JCAny`。
@@ -522,7 +518,12 @@ public struct FieldReport: CustomStringConvertible {
             case missingKey, nullValue, invalidEnum, typeMismatch, invalidItems
         }
     }
-    public var isProblem: Bool { type != .origin }
+    public var isProblem: Bool {
+        switch type {
+        case .origin, .alias: return false
+        case .coerced, .fallback: return true
+        }
+    }
 
     /// 值的文本表示（可选值不带 Optional(...) 外壳）
     public var displayValue: String
@@ -534,7 +535,6 @@ public final class ReportCollector {
     public let level: ReportLevel
     public private(set) var fields: [FieldReport]
     public var issues: [FieldReport]        // 其中"没拿到原值"的
-    public var fields: [String: FieldReport]  // 按路径索引（另一处同名属性见下）
     public var summary: String              // 排版好的全量文本
     public var issuesSummary: String        // 排版好的问题清单
 }
@@ -546,16 +546,14 @@ public final class ReportCollector {
 ### 6.4 入口
 
 ```swift
-extension JSONDecoder {
-    /// collector 为 nil 时行为与没有报告功能时完全一致
-    public func decode<T: Decodable>(_ type: T.Type, from data: Data,
-                                      collector: ReportCollector? = nil) throws -> T
-
-    /// 包装层场景同样有报告
-    public func decode<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String,
-                                      collector: ReportCollector? = nil) throws -> T
-}
+let collector = ReportCollector(level: .info)
+let reader = JCDecoder(collector: collector)
+let person = try reader.decode(Person.self, from: data)
+let user = try reader.decode(User.self, atPath: "data.user", from: data)
 ```
+
+不在 `JSONDecoder` / `Decodable` 上加扩展 —— 报告按次传入 `JCDecoder(collector:)`；
+不传收集器时行为完全不变。
 
 ### 6.5 作用域与并发
 
@@ -783,8 +781,6 @@ response.extra.mapValues(\.rawValue)
 顶层是字符串就展开一层，再解；不是就按普通 JSON 解（目标类型是 `String` 时不展开）。
 
 ```swift
-let page = try decoder.decode(Page.self, from: data, collector: nil)
-let page = Page.decode(from: data, using: decoder)
 let page = try JCDecoder(decoder: decoder).decode(Page.self, from: data)
 ```
 
@@ -1060,15 +1056,9 @@ extension Array where Element: Encodable {
 
 #### ② 值转换器：宏需要生成 `encode(to:)`
 
-转换器是唯一需要编码侧特殊处理的机制。宏的生成条件：
-
-| 模型情况 | 宏生成 `init(from:)` | 宏生成 `encode(to:)` |
-|---|---|---|
-| 普通模型（无 `@JCFormat`、没有可选属性） | ✅ | ❌（用编译器合成） |
-| 有 `@JCFormat` 注解 | ✅ | ✅ |
-| 有可选属性（`T?`） | ✅ | ✅（编译器合成会把 nil 省略，约定是写 null） |
-
-> 宏能读取类型的继承列表，因此可以判断是否需要生成 `encode(to:)`（见 §8.9.7）。
+当前编码侧不是「按需生成」：**`@JCCodable` 总是生成 `encode(to:)`**（除非类型体里用户自己写了），
+`@JCEncodable` 只生成 `encode(to:)`，`@JCDecodable` 不生成编码代码。
+统一约定为可选字段 `nil` 写 `null`；有没有 `@JCFormat` 不再影响是否生成。
 
 生成的代码形如：
 
@@ -1100,8 +1090,8 @@ extension Order {
 1. **可选 + 格式直接走 `jcEncodeFormatted` 会抛错** —— `nil` 被喂给转换器，
    `transformToJSON` 的 `value as? Date` 失败返回 `nil` → 被当成编码失败。
 2. **编译器合成的 `encode(to:)` 对可选字段用 `encodeIfPresent`（省略）** ——
-   跟「写 null」的约定不一致。所以**有可选属性**（或有 `@JCFormat`）时，
-   宏自己生成 `encode(to:)`；两者都没有才交给编译器合成。
+   跟「写 null」的约定不一致。所以 `@JCCodable` 总是生成 `encode(to:)`，
+   不再按有没有可选属性 / `@JCFormat` 来决定是否生成。
 
 #### ③ `JCValue`：直接支持
 
@@ -1114,7 +1104,7 @@ extension Order {
 | 方向 | 保证 |
 |---|---|
 | **JSON → 对象** | 缺 key / null / 类型不符 / 结构不符，**都不丢模型**，走容错降级 |
-| **对象 → JSON** | 所有属性都能编码出去；编码失败（`NaN` 等）返回 `nil` 并记录诊断 |
+| **对象 → JSON** | 参与编码的属性都能编码出去；编码失败（`NaN` 等）抛 `EncodingError`，不静默 |
 
 **框架不保证、也不关心的是"值的具体内容"。**
 
@@ -1327,7 +1317,7 @@ struct User: Codable {
 
 别名写在属性注解上：**宏直接读取属性上的 attribute 语法**，不需要解析任何方法体。
 
-#### 宏生成的代码
+#### 宏生成的代码（示意）
 
 ```swift
 extension User {
@@ -1336,20 +1326,18 @@ extension User {
         defer { JCDecodeScope.popModel() }
         let c = try decoder.container(keyedBy: CodingKeys.self)
 
-        self.id = c.jcDecodeString(forKey: .id)
-            ?? decoder.jcDecodeAliasString(aliases: ["user_id", "userId"])
-            ?? ""
+        self.id = c.jcDecodeString(forKey: .id, default: "",
+            alias: { decoder.jcDecodeAliasString(aliases: ["user_id", "userId"]) })
 
-        self.name = c.jcDecodeString(forKey: .name)
-            ?? decoder.jcDecodeAliasString(aliases: ["data.user.name"])
-            ?? ""
+        self.name = c.jcDecodeString(forKey: .name, default: "",
+            alias: { decoder.jcDecodeAliasString(aliases: ["data.user.name"]) })
 
-        self.age = c.jcDecodeInt(forKey: .age) ?? 0
+        self.age = c.jcDecodeInt(forKey: .age, default: 0)
     }
 }
 ```
 
-`??` 的右操作数是**惰性求值** —— 标准名命中时别名查找根本不会执行。
+`alias` 是闭包 —— 标准名命中时别名查找根本不会执行。
 
 #### 别名查找也走强转
 
@@ -1357,10 +1345,11 @@ extension User {
 所以标了 `@JCCoerce` 时 `"42"` → `Int` 42、`1` → `Bool` true 在别名上同样生效。
 
 **枚举也一样**：`RawRepresentable` 的别名走的是 `jcDecodeAlias` 的重载特化，
-原始值类型不匹配时会按 `RawValue` 强转（`"1"` → Int 枚举 1）。
+原始值类型不匹配时，只有标了 `@JCCoerce(.scalar)` 才会按 `RawValue` 强转（`"1"` → Int 枚举 1）。
 
 ```swift
 @JCAlias("pay_type")
+@JCCoerce(.scalar)
 var payChannel: PayChannel = .none   // JSON: "pay_type": "1" -> .alipay
 ```
 
@@ -1404,12 +1393,11 @@ public protocol JCValueTransformer: Sendable {
     func transformToJSON(_ value: Any) -> JCAny?
 }
 
-/// 类型安全的便捷实现
-public struct JCFastTransformer<Object>: JCValueTransformer {
-    public init(fromJSON: @escaping (JCAny) -> Object?,
-                toJSON: @escaping (Object) -> JCAny?)
-    public func transformFromJSON(_ value: JCAny) -> Any? { fromJSON(value) }
-    public func transformToJSON(_ value: Any) -> JCAny? { (value as? Object).flatMap(to) }
+/// 闭包版实现（当前源码：JCClosureTransformer）
+public struct JCClosureTransformer<From>: JCValueTransformer, @unchecked Sendable {
+    public init(fromJSON: @escaping @Sendable (JCAny) -> From?,
+                toJSON: @escaping @Sendable (From) -> JCAny?)
+    // transformFromJSON / transformToJSON 内部调用闭包
 }
 ```
 
@@ -1475,22 +1463,16 @@ struct Order: Codable {
 ### 8.5 优先级
 
 ```
-自定义 transformer  >  类型强转  >  属性默认值
+显式 @JCFormat（含 .custom 转换器）  >  显式 @JCCoerce  >  属性默认值
 ```
 
-（用户显式声明的转换优先于通用强转）
+（两者都要显式声明；同一个属性上同时标 `@JCFormat` 与 `@JCCoerce` 时，格式优先，强转不生效。）
 
 ### 8.6 编码方向：宏需生成 `encode(to:)`
 
-详见 §6.6.3。宏的生成条件：
-
-| 模型情况 | 生成 `init(from:)` | 生成 `encode(to:)` |
-|---|---|---|
-| 普通模型（无 `@JCFormat`） | ✅ | ❌（编译器合成） |
-| 有 `@JCFormat` + `Codable`/`Encodable` | ✅ | ✅ |
-
-> `@JCFormat` 注解既可能是内置格式（`.iso8601`），也可能是自定义转换器（`.custom(...)`）——
-> 两者在编码方向的处理完全一样。
+详见 §6.6.3。`@JCCodable` 总是生成 `encode(to:)`（除非类型体里用户自己写了），
+`@JCEncodable` 只生成编码代码。`@JCFormat` 既可能是内置格式（`.iso8601`），也可能是自定义转换器（`.custom(...)`）——
+两者在编码方向都走 `transformToJSON`。
 
 ### 8.7 值的变化由转换器定义
 
@@ -1523,69 +1505,43 @@ struct JCURLTransformer: JCValueTransformer {
 
 | 枚举类型 | 正常值 | 非法原始值 | 原始值**类型**不匹配 | 缺失 / null | 关联值 |
 |---|---|---|---|---|---|
-| `enum X: String, Codable` | ✅ | ✅ 兜底 | ✅ **自动转换** | ✅ 兜底 | — |
-| `enum X: Int, Codable` | ✅ | ✅ 兜底 | ✅ **自动转换** | ✅ 兜底 | — |
-| `struct X: RawRepresentable, Codable` | ✅ | ✅ 兜底 | ✅ **自动转换** | ✅ 兜底 | — |
+| `enum X: String, Codable` | ✅ | ✅ 兜底 | 默认兜底；标 `@JCCoerce(.scalar)` 才按原始值重建 | ✅ 兜底 | — |
+| `enum X: Int, Codable` | ✅ | ✅ 兜底 | 同上 | ✅ 兜底 | — |
+| `struct X: RawRepresentable, Codable` | ✅ | ✅ 兜底 | 同上 | ✅ 兜底 | — |
 | 关联值枚举 | ⚠️ 仅 Swift 合成形态 | ✅ 兜底 | — | ✅ 兜底 | **需转换器** |
 
-全部**零配置**，用户不需要给枚举写任何额外代码。
+属性上**零标注**；枚举类型自己声明 `String` / `Int` 等原始值并遵循 `Codable`（或 `JCCodable` / `JCDecodable`）。
+要重建原始值类型不匹配的枚举，给属性标 `@JCCoerce(.scalar)`。
 
 ### 8.8.2 实现关键：靠重载解析，宏不需要知道类型
 
 **这是本设计里最巧的一处。**
 
 宏是**语法级**的 —— 它看到 `var status: Status = .pending` 只知道类型叫 `Status`，
-**无法判断它是不是枚举**。所以宏不能生成 `jcDecodeEnum(...)`。
+**无法判断它是不是枚举**。所以宏统一生成 `jcDecodeValue(T.self, forKey:..., default:..., coercion:...)`，
+让**编译器**根据 `T` 的静态类型做重载解析：`RawRepresentable & Decodable` 的重载优先于泛型 `Decodable` 版本。
 
-解法：宏统一生成一句 `c.jcDecodeValue(T.self, forKey: .x)`，
-让**编译器**根据 `T` 的静态类型做重载解析：
-
-```swift
-extension KeyedDecodingContainer {
-
-    /// 通用：任意 Decodable（String / Int / 嵌套模型 …）
-    @inlinable
-    public func jcDecodeValue<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
-        try? decodeIfPresent(type, forKey: key)
-    }
-
-    /// 枚举 / RawRepresentable —— 更特化，编译期优先选中
-    @inlinable
-    public func jcDecodeValue<T>(_ type: T.Type, forKey key: Key) -> T?
-    where T: RawRepresentable & Decodable, T.RawValue: Codable {
-
-        // ① 原始值类型匹配 -> 直接解
-        if let v = try? decodeIfPresent(type, forKey: key) { return v }
-
-        // ② 类型不匹配 -> 拿到原始 JSON 值，转成 RawValue 的类型再重建
-        guard let raw = try? decodeIfPresent(JCAny.self, forKey: key),
-              let any = raw.foundationValue else { return nil }
-        if let r = any as? T.RawValue { return T(rawValue: r) }
-        if let conv = JCCoerce.to(any, target: T.RawValue.self),
-           let r = conv as? T.RawValue { return T(rawValue: r) }
-
-        // ③ 非法原始值 -> nil（调用方用属性默认值兜底）
-        return nil
-    }
-}
-```
+- 泛型版本：先按 `T` 解码；解不出来用默认值兜底并记录原因
+- `RawRepresentable` 重载：先按原类型解；解不出来时按 `coercion` 的规则把原始值转成 `RawValue`（只有标了 `@JCCoerce(.scalar)` 才做）；最后兜底
+- 字符串化 JSON、别名命中后的强转也由这套重载处理
 
 **编译器的类型信息补上了宏的短板** —— 宏只负责"生成调用"，"选哪个实现"交给编译器。
 
 ### 8.8.3 实测
 
+以下转换用例的属性都标了 `@JCCoerce(.scalar)`；不标时原始值类型不匹配按类型不符兜底。
 默认值：`gender = .unknown`、`status = .pending`、`grade = .two`
 
 ```
 String 枚举，正常值                  -> gender=male        ✅
 String 枚举，非法值                  -> gender=unknown     ✅ 兜底
 Int 枚举，正常值                     -> status=paid        ✅
-Int 枚举，收到字符串 "1"              -> status=paid        ✅ 自动转换
-Int 枚举，收到布尔 true               -> status=paid        ✅ 自动转换
-String 枚举(数字case "1")收数字 1     -> grade=one          ✅ 自动转换（默认是 two）
+Int 枚举，收到字符串 "1"              -> status=paid        ✅ 强转（标了 @JCCoerce(.scalar)）
+Int 枚举，收到布尔 true               -> status=paid        ✅ 强转（标了 @JCCoerce(.scalar)）
+String 枚举(数字case "1")收数字 1     -> grade=one          ✅ 强转（标了 @JCCoerce(.scalar)，默认是 two）
 嵌套模型                             -> inner.x=9          ✅
 RawRepresentable struct 收到 "1"     -> workState="1"      ✅
-RawRepresentable struct 收到 -1      -> workState="-1"     ✅ 自动转换
+RawRepresentable struct 收到 -1      -> workState="-1"     ✅ 强转（标了 @JCCoerce(.scalar)）
 ```
 
 ### 8.8.4 意外收获：`RawRepresentable` 的 struct
@@ -1603,7 +1559,7 @@ struct WorkState: RawRepresentable, Codable {
 它的 `Codable` 合成期望 `{"workState":{"rawValue":"1"}}` 这种形态，
 **JSON 给 `"1"` 时直接失败**（旧实现的真实缺陷）。
 
-新设计里它走同一个 `RawRepresentable` 重载 → **自动修好**，无需任何额外处理。
+新设计里它走同一个 `RawRepresentable` 重载：原始值本身匹配时直接解；原始值类型不匹配且标了 `@JCCoerce(.scalar)` 时再按规则重建。
 
 ### 8.8.5 关联值枚举：用值转换器
 
@@ -1694,10 +1650,9 @@ struct Order: Codable {
 }
 ```
 
-> ⚠️ **`@JCFormat` 必须配合 `@JCCodable` 使用。**
-> `@JCFormat` 本身是空宏（只为让编译器接受这个 attribute），真正的处理发生在
-> `@JCCodable` 展开时 —— 它会扫描属性上的注解并内联格式逻辑。
-> 只写 `@JCFormat` 不写 `@JCCodable`，注解会被忽略（此时模型也没有容错解码能力）。
+> ⚠️ **`@JCFormat` 必须配合主宏使用**（`@JCCodable` / `@JCDecodable` / `@JCEncodable`）。
+> `@JCFormat` 本身是空宏（只为让编译器接受这个 attribute），真正的处理发生在主宏展开时 ——
+> 它会扫描属性上的注解并内联格式逻辑。只写 `@JCFormat` 不写主宏，注解会被忽略。
 
 **已实测验证**：`@JCCodable` 的展开确实能读到属性上的 `@JCFormat` 注解（见附录 A.4）。
 
@@ -1746,7 +1701,7 @@ struct Order: Codable {
    静态常量 static let jcFmtXxx: JCFormat = ...
         │
         ▼
-   jcDecode(_:forKey:transformer:)  →  transformFromJSON / transformToJSON
+   jcDecodeFormatted / jcEncodeFormatted  →  transformFromJSON / transformToJSON
 ```
 
 **编码方向对称**，同样走 `transformToJSON`。
@@ -1805,32 +1760,17 @@ cost  500  分 -> 5 元
 ### 8.9.5 `JCFormat` 完整定义
 
 ```swift
-public struct JCFormat: JCValueTransformer, Sendable {
-
-    enum Kind: Sendable {
-        // ── 日期 ──
-        // "2023-11-14T22:13:20Z"
-        case iso8601
-        // "2023-11-14T22:13:20.123Z"
-        case iso8601WithMillis
-        // "2023-11-14"
-        case dateOnly
-        // "2023-11-14 22:13:20"
-        case dateTime
-        // 任意 DateFormatter 格式
+public struct JCFormat: Sendable {
+    public enum FormatType: Sendable {
+        case iso8601, iso8601WithMillis, dateOnly, dateTime
         case customDate(String)
-        // 1700000000
-        case timestampSeconds
-        // 1700000000123
-        case timestampMillis
-        // ── 其它 ──
-        // Data <-> base64 字符串
-        case base64
-        // 保留 N 位小数
+        case timestampSeconds, timestampMillis
         case number(digits: Int)
-        // 用户自定义转换器
+        case base64
         case custom(any JCValueTransformer)
     }
+
+    public let type: FormatType
 
     // 日期
     public static var iso8601 / iso8601WithMillis / dateOnly / dateTime
@@ -1844,6 +1784,8 @@ public struct JCFormat: JCValueTransformer, Sendable {
     // 用户自定义转换器
     public static func custom<T: JCValueTransformer>(_ transformer: T) -> JCFormat
 }
+
+extension JCFormat: JCValueTransformer { ... }
 ```
 
 **9 个内置入口 + 1 个自定义入口**：
@@ -1874,14 +1816,13 @@ extension Order {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.createdAt = try c.jcDecodeFormatted(Date.self, forKey: .createdAt,
-                                                 Self.jcFmtCreatedAt) ?? .init()
+        self.createdAt = c.jcDecodeFormatted(Date.self, forKey: .createdAt,
+                                             default: .init(), format: Self.jcFmtCreatedAt)
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(JCFormatCodec.encode(createdAt, with: Self.jcFmtCreatedAt)!,
-                     forKey: .createdAt)
+        try c.jcEncodeFormatted(self.createdAt, forKey: .createdAt, format: Self.jcFmtCreatedAt)
     }
 }
 ```
@@ -2059,7 +2000,7 @@ struct WithCache: Codable {
 public macro JCIgnored() = #externalMacro(...)
 ```
 
-> ⚠️ 与 `@JCFormat` 相同的注意事项：**必须配合 `@JCCodable` 使用**，
+> ⚠️ 与 `@JCFormat` 相同的注意事项：**必须配合主宏使用**，
 > 单独写 `@JCIgnored` 不生效也不报错。
 
 ### 8.10.4 为什么推荐 `@JCIgnored` 而不是「从 CodingKeys 里删掉」
@@ -2143,7 +2084,6 @@ extension Person {
 ```
 
 - **struct**：`mutating func didFinishMapping()`
-- **class**：普通 `func didFinishMapping()`
 - **没有声明** → 不调用，零开销
 - **只能在类型体内声明**（extension 里声明宏看不到）
 
@@ -2187,8 +2127,12 @@ first=Tom last=Lee fullName=Tom Lee   ← 解码后自动派生 ✅
 ### 8.12.2 API
 
 ```swift
-let user  = User.decode(atPath: "data.user", from: data)
-let users = [User].decode(atPath: "data.list", from: data)
+let user  = try JCDecoder().decode(User.self, atPath: "data.user", from: data)
+let users = try JCDecoder().decode([User].self, atPath: "data.list", from: data)
+
+// 也可以带收集器
+let report = ReportCollector(level: .info)
+let user2 = try JCDecoder(collector: report).decode(User.self, atPath: "data.user", from: data)
 ```
 
 ### 8.12.3 实现：`superDecoder` 逐层下钻
@@ -2197,40 +2141,19 @@ let users = [User].decode(atPath: "data.list", from: data)
 能拿到子位置的 `Decoder`：
 
 ```swift
-extension JSONDecoder {
-    func decode<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String, collector: ReportCollector? = nil) throws -> T {
-        try JCDecodeScope.with(self, collector: collector) {
-            try decodeAtPath(type, from: data, atPath: path)
+public func decode<T: Decodable>(_ type: T.Type, atPath path: String = "", from data: Data) throws -> T {
+    try JCDecodeScope.with(decoder, collector: collector) {
+        if path.isEmpty {
+            try jcDecodeUnwrappingIfString(decoder, type, from: data)
+        } else {
+            try jcDecodeAtPath(decoder, type, from: data, atPath: path)
         }
     }
-
-    /// 按路径取子树的实际实现（不套报告作用域）
-    private func decodeAtPath<T: Decodable>(_ type: T.Type, from data: Data, atPath path: String) throws -> T {
-        let comps = path.split(separator: ".").map(String.init)
-        guard !comps.isEmpty else { throw ... }
-
-        // 1) 先把根 Decoder 捞出来
-        let root = try decode(JCRootProbe.self, from: data).decoder
-
-        // 2) 逐层下钻
-        var current = root
-        for comp in comps.dropLast() {
-            let c = try current.container(keyedBy: JCPathKey.self)
-            current = try c.superDecoder(forKey: JCPathKey(stringValue: comp)!)
-        }
-
-        // 3) 在最后一层解码
-        let c = try current.container(keyedBy: JCPathKey.self)
-        return try c.decode(T.self, forKey: JCPathKey(stringValue: comps.last!)!)
-    }
-}
-
-/// 只为把根 Decoder 取出来
-private struct JCRootProbe: Decodable {
-    let decoder: Decoder
-    init(from decoder: Decoder) throws { self.decoder = decoder }
 }
 ```
+
+内部 `jcDecodeAtPath` 取根 `Decoder` 后，用 `superDecoder(forKey:)` 逐层下钻，最后一层 `decode` 目标类型；
+不给 `JSONDecoder` / `Decodable` 加扩展。
 
 **解码作用域**：整个下钻过程套在 `JCDecodeScope.with(self, collector: collector)` 里 ——
 包装层场景（`{"code":0,"data":{...}}`）也能拿到逐字段报告，和普通解码一致。
@@ -2252,7 +2175,7 @@ let dec = JSONDecoder()
 dec.keyDecodingStrategy = .convertFromSnakeCase
 
 // ✅ 策略仍生效
-U2.decode(atPath: "data.user", from: snake, using: dec)
+let u2 = try JCDecoder(decoder: dec).decode(U2.self, atPath: "data.user", from: snake)
 ```
 
 ### 8.12.5 与容错的关系
@@ -2269,7 +2192,7 @@ data.list  -> ["A/0", "B/2"]
 ```
 === designatedPath ===
   data.user      -> name=Tom
-  data.missing   -> nil（路径不存在）
+  data.missing   -> 抛 DecodingError（路径不存在）
   data.list      -> ["A/0", "B/2"]（数组）
   user           -> "X"（单层路径）
   data.user + .convertFromSnakeCase -> "Tom"（配置保留）
@@ -2318,8 +2241,9 @@ JSONCodable/
 │   │   │   └── JCDynamicKey.swift      # 别名的动态 Key
 │   │   ├── Decoding/
 │   │   │   ├── JCCoerce.swift          # 类型强转链
-│   │   │   ├── JCCoercion.swift        # 强转方式（none / builtin / 自定义规则）
+│   │   │   ├── JCCoercion.swift        # 强转方式（scalar / stringifiedJSON / 自定义规则）
 │   │   │   ├── JCDecode.swift          # KeyedDecodingContainer 扩展（含诊断记录）
+│   │   │   ├── JCDecoder.swift         # 聚合入口（decoder + 收集器 + atPath + 字符串输入）
 │   │   │   ├── JCPath.swift            # designatedPath（superDecoder 下钻）
 │   │   │   ├── JCString.swift          # 顶层字符串自动展开 + 字符串化 JSON 二次解析
 │   │   │   ├── JCElements.swift        # 集合 / 字典里有内容坏掉就整体降级
@@ -2333,16 +2257,16 @@ JSONCodable/
 │   │   │   ├── JCValueTransformer.swift
 │   │   │   └── JCAlias.swift
 │   │   ├── Encoding/
-│   │   │   └── JCEncodable.swift
-│   │   └── Macros.swift                # 四个宏的声明
+│   │   │   └── JCEncodable.swift       # JCEncoder 入口 + Encodable 便捷方法 + 编码 helper
+│   │   ├── Protocols.swift             # JCCodable / JCDecodable / JCEncodable
+│   │   └── Macros.swift                # 七个宏的声明
 │   └── JSONCodableMacros/              # 宏插件（host-only，纯语法变换）
 │       ├── Plugin.swift
 │       ├── JCCodableMacro.swift        # 核心：属性分类 + 代码生成
 │       ├── PropertyClassifier.swift    # 属性分类（纯函数，可单测）
-│       └── EmptyMacros.swift           # @JCFormat / @JCIgnored / @JCAlias 空宏
+│       └── EmptyMacros.swift           # @JCFormat / @JCCoerce / @JCIgnored / @JCAlias 空宏
 └── Tests/
-    └── JSONCodableTests/
-        └── JSONCodableTests.swift
+    └── JSONCodableTests/               # 13 个测试文件（255 条）
 ```
 
 **为什么必须是两个 target（不是设计选择，是 Swift 的硬约束）**
@@ -2422,7 +2346,7 @@ targets: [
 ### 9.2 分发方式：SPM
 
 ```swift
-.package(url: "https://github.com/<org>/JSONCodable.git", from: "0.1.0")
+.package(url: "https://github.com/<org>/JSONCodable.git", from: "0.2.0")
 ```
 
 消费者零配置：宏插件由 SwiftPM 自动编译，不需要任何 flag。
@@ -2450,11 +2374,11 @@ targets: [
 |---|---|---|
 | **swift-syntax 编译期依赖** | 高 | 宏插件独立成 target，仅构建期使用、不进 App；README 说明首次构建成本 |
 | **宏展开后报错信息可读性下降** | 中 | 诊断信息带 `macro expansion @JCCodable` 前缀属正常；关键诊断用 `Diagnostic` 定制 |
-| **宏是编译期插件，调试体验下降** | 中 | 展开后是普通 Swift 代码，可下断点；提供 `#if DEBUG` 打印展开结果的方法 |
-| **宏实现复杂度较高** | 中 | 宏实现约 180 行，可单测；把"属性分类"逻辑抽成纯函数便于测试 |
-| **诊断系统的线程安全** | 中 | 全局开关用原子量；collector 实例级，不共享 |
-| **值转换器只实现了一个方向** | 中 | 协议要求两个方向都实现；框架在写方向未提供转换结果时兜底走标准编码 |
-| **编码侧宏生成 `encode(to:)` 增加宏复杂度** | 中 | 只在检测到 `@JCFormat` 且模型声明 `Codable` 时才生成；普通模型仍用编译器合成 |
+| **宏是编译期插件，调试体验下降** | 中 | 展开后是普通 Swift 代码，可下断点；宏展开有单元测试 |
+| **宏实现复杂度较高** | 中 | 属性分类抽成纯函数，宏展开有单元测试 |
+| **报告作用域线程安全** | 中 | 收集器按次传入；解码作用域用线程局部；不要跨线程共享同一个收集器 |
+| **值转换器只实现了一个方向** | 低 | 协议要求两个方向都实现；写方向返回 `nil` 时抛 `EncodingError`（不静默丢字段） |
+| **编码侧宏总是生成 `encode(to:)`** | 中 | 由 `@JCCodable` / `@JCEncodable` 明确决定是否生成；用户自己写了 witness 时宏让位（给警告） |
 
 ### 明确的取舍
 
@@ -2473,6 +2397,14 @@ targets: [
 | 原生 Codable | 1.50 µs | 1.75 µs（抛错） |
 | 宏方案（类型特化） | 1.48 µs | 3.78 µs |
 | 宏方案（泛型） | 1.73 µs | 4.21 µs |
+
+2026-12-18 复测（release，干净数据，嵌套模型 + 数组 + 字典）：
+
+| 场景 | 原生 Codable | JSONCodable | 相对 |
+|---|---|---|---|
+| 嵌套模型 + 数组 + 字典 | 4.9 µs | 7.8 µs | 1.6× |
+| 大数组（100 条嵌套模型） | 401 µs | 624 µs | 1.56× |
+| 编码（嵌套模型） | 3.8–4.5 µs | 4.5–5.0 µs | ≈原生 |
 
 ### A.2 App 二进制体积
 
@@ -2554,17 +2486,9 @@ extension Order {
 
 → `@JCCodable` 展开时能看到属性上的 `@JCFormat`。
 
-同时验证：宏也能读到类型的**继承列表**：
-
-```
-extension A                        extension B                       extension C
-// 继承列表: Decodable               // 继承列表: Codable               // 继承列表: Codable
-// 需要生成 encode? false            // 需要生成 encode? true            // 需要生成 encode? true
-// 需要生成 init?   true             // 需要生成 init?   true            // 需要生成 init?   true
-// 发现 @JCFormat 于 createdAt       // 发现 @JCFormat 于 createdAt
-```
-
-→ 宏可以据此判断是否需要生成 `encode(to:)`（见 §8.9.7）。
+早期也验证过宏能读到类型的**继承列表**；**当前实现不再据此判断生成什么** ——
+生成内容由宏种类（`@JCCodable` / `@JCDecodable` / `@JCEncodable`）决定，
+一致性由 `conformances:` 声明 + 展开的 extension 提供（见 §8.9.7）。
 
 ---
 
@@ -2587,14 +2511,16 @@ member 宏把 `init(from:)` 加进**类型体** → 编译器**抑制成员初�
 
 → 宏必须一并生成 `enum CodingKeys`。
 
-### B.3 `names:` 必须声明全
+### B.3 `names:` 必须覆盖生成的名字
 
 ```swift
-@attached(extension, names: named(init(from:)), named(encode(to:)), named(CodingKeys))
+@attached(extension, names: arbitrary, conformances: JCCodable)
 public macro JCCodable() = #externalMacro(module: "JSONCodableMacros", type: "JCCodableMacro")
 ```
 
-少写一个就是 `error: declaration name 'X' is not covered by macro 'JCCodable'`。
+三个主宏当前用 `names: arbitrary`（允许展开 `CodingKeys` / `init(from:)` / `encode(to:)`），
+并用 `conformances:` 声明自动遵循的协议。早期用逐个 `named(...)` 时，少写一个就会报
+`error: declaration name 'X' is not covered by macro 'JCCodable'`。
 
 ### B.4 局部类型不能用依附宏
 
@@ -2624,7 +2550,8 @@ error: local type cannot have attached extension macro
 
 依附宏作用于**声明** → 必须 `@`；独立宏作用于**表达式** → 必须 `#`。
 
-> 本库**只用依附宏**（`@JCCodable` / `@JCFormat` / `@JCIgnored` / `@JCAlias`），没有独立宏。
+> 本库**只用依附宏**（`@JCCodable` / `@JCDecodable` / `@JCEncodable` / `@JCFormat` / `@JCCoerce` /
+> `@JCIgnored` / `@JCAlias`），没有独立宏。
 
 ### B.6 `@inlinable` 对性能无帮助
 

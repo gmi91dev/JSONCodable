@@ -1,7 +1,7 @@
 # 使用指南
 
 JSONCodable 是一个基于 Swift 宏的容错 JSON 编解码库。它生成的 `init(from:)` / `encode(to:)`
-是**标准 Codable**，与 `JSONDecoder` / `JSONEncoder` 完全兼容。
+遵循标准 `Codable`；底层仍然使用 Foundation 的 `JSONDecoder` / `JSONEncoder`，并提供 `JCDecoder` / `JCEncoder` 作为统一入口。
 
 - [安装](#安装)
 - [快速开始](#快速开始)
@@ -28,7 +28,7 @@ JSONCodable 是一个基于 Swift 宏的容错 JSON 编解码库。它生成的 
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.1.0"),
+    .package(url: "https://github.com/gmi91dev/JSONCodable.git", from: "0.2.0"),
 ]
 ```
 
@@ -41,10 +41,13 @@ dependencies: [
 ## 快速开始
 
 ```swift
+import Foundation
 import JSONCodable
 
+enum Gender: String, JCCodable { case male, female, unknown }
+
 @JCCodable
-struct Person: Codable {
+struct Person {
     var name: String = ""
     var age: Int = 0
     var gender: Gender = .unknown
@@ -54,13 +57,9 @@ struct Person: Codable {
 
     // 无初始值 = 必填
     var id: String
-
-    enum Gender: String, Codable {
-        case male, female, unknown
-    }
 }
 
-let person = try JSONDecoder().decode(Person.self, from: data)
+let person = try JCDecoder().decode(Person.self, from: data)
 ```
 
 `@JCCodable` 生成：
@@ -80,8 +79,6 @@ let person = try JSONDecoder().decode(Person.self, from: data)
 
 一致性是**宏自己加的** —— 不用管你写没写 `: Codable`、写的是哪个协议
 （通过协议间接遵循 `Codable` 也能正常获得容错解码）。
-
-**宏本身不添加协议遵循** —— 类型仍需要自己声明 `Decodable` / `Codable`。
 
 ---
 
@@ -325,6 +322,7 @@ struct Person: Codable {
 | `Int` ↔ `Double` | ✅ |
 | `Bool` → `Int` | ✅ |
 | 数字 → `String` | ✅ |
+| `Bool` → `String` | ✅ |
 | `String` → `Int8` / `Int16` / `Int32` / `Int64` / `UInt` / `UInt8` / `UInt16` / `UInt32` / `UInt64` | ✅（越界按类型不符处理，不截断） |
 | 枚举原始值的类型不匹配 | ✅（`"1"` → `Int` 枚举，`1` → `String` 枚举，`"2.0"` → `Double` / `Float` 枚举，`"2"` → `Int64` 枚举） |
 
@@ -374,13 +372,13 @@ struct Order: Codable {
 
 ## 枚举
 
-零配置，不需要遵循任何协议：
+属性上零标注 —— 枚举类型自己声明 `String` / `Int` 等原始值，并遵循 `Codable`（或 `JCCodable` / `JCDecodable`）即可：
 
 ```swift
-enum Gender: String, Codable { case male, female, unknown }
+enum Gender: String, JCCodable { case male, female, unknown }
 
 @JCCodable
-struct Person: Codable {
+struct Person {
     var gender: Gender = .unknown
 }
 ```
@@ -389,9 +387,10 @@ struct Person: Codable {
 |---|---|
 | `"male"` | `.male` |
 | `"nope"` | `.unknown`（初始值） |
-| `2`（类型不匹配） | 转成 `"2"` → 无此 case → `.unknown` |
+| `2`（类型不匹配） | 默认不强转 → 类型不符 → `.unknown`（初始值） |
 | 缺失 / null | `.unknown` |
 
+原始值类型不匹配、但仍想按原始值重建枚举（例如 `"1"` → `Int` 枚举）时，给属性标 `@JCCoerce(.scalar)`。
 `struct X: RawRepresentable, Codable` 同样支持。
 
 ---
@@ -451,7 +450,7 @@ struct Order: Codable {
 }
 ```
 
-`@JCFormat` 加在字段上即可 —— **必须配合 `@JCCodable`**（它本身是空宏，只负责标记）。
+`@JCFormat` 加在字段上即可 —— **必须配合主宏**（`@JCCodable` / `@JCDecodable` / `@JCEncodable`；`@JCFormat` 本身是空宏，只负责标记）。
 
 ---
 
@@ -506,7 +505,7 @@ struct User: Codable {
 3. 别名支持 `a.b.c` 嵌套路径
 4. 全都不中 → 走默认值
 5. **编码只写标准名** —— 天然对称
-6. **别名同样走强转** —— `"42"` → `Int` 42、`1` → `Bool` true、枚举原始值类型不匹配也会转换
+6. **别名命中后同样遵守 `@JCCoerce`** —— 标了 `.scalar` 的别名值也能转（`"42"` → `Int` 42、`1` → `Bool` true、枚举原始值类型不匹配也会转换）；没标就按类型不符兜底
 
 > ⚠️ 如果设置了 `JSONDecoder.keyDecodingStrategy = .convertFromSnakeCase`，别名要写成
 > **转换后**的形态（`"userId"` 而不是 `"user_id"`）。
@@ -717,7 +716,7 @@ let person = try JCDecoder(collector: report).decode(Person.self, atPath: "data.
 ```swift
 report.fields            // 每个字段的报告（有序）
 report.issues            // 其中"没拿到原值"的那些
-report.fields["age"]     // 按字段路径索引
+report.fields.first { $0.propertyName == "age" }   // 按字段名 / codingPath 自己筛选
 ```
 
 > ⚠️ `FieldReport.value` 是 `Any?`（模型里的值可能是任意类型）—— 只适合给人看，
@@ -816,11 +815,11 @@ let array = try people.toArray(encoder: encoder)
 
 | 限制 | 说明 |
 |---|---|
-| **模型必须在文件作用域** | `@JCCodable` 不能在函数内的局部类型上用（依附宏生成 extension） |
-| **只支持 struct** | class / enum 上用 `@JCCodable` 是**编译错误**（不生成代码）。class 的 `init(from:)` 不能在 extension 里声明；**枚举不用宏** —— 直接写 `enum E: String, JCDecodable`（raw-value 枚举的 Codable 由 `RawRepresentable` 合成提供） |
+| **模型必须在文件作用域** | 主宏不能在函数内的局部类型上用（依附宏生成 extension） |
+| **只支持 struct** | 主宏（`@JCCodable` / `@JCDecodable` / `@JCEncodable`）用在 class / enum 上是**编译错误**（不生成代码）。class 的 `init(from:)` 不能在 extension 里声明；**枚举不用宏** —— 直接写 `enum E: String, JCDecodable`（raw-value 枚举的 Codable 由 `RawRepresentable` 合成提供） |
 | **协议由宏加** | 宏会加 `JCCodable` / `JCDecodable` / `JCEncodable` 一致性 —— 不用写 `: Codable`；写了也兼容。自己显式写了我们的协议时，宏不会再加一遍（避免 redundant conformance） |
 | `let` 属性不参与编解码 | 它是常量（已有初始值就是初始化完成），要参与就写 `var` |
-| `@JCFormat` / `@JCIgnored` / `@JCAlias` 必须配合 `@JCCodable` | 它们是空宏，单独写不生效也不报错 |
+| `@JCFormat` / `@JCIgnored` / `@JCAlias` / `@JCCoerce` 必须配合主宏 | 它们是空宏，单独写不生效也不报错 |
 | 属性注解必须写在**类型体内** | 写在 extension 里宏看不到 |
 | `didFinishMapping()` 必须在类型体内声明 | 同上 |
 | 转换器必须 `Sendable` | 宏把它提升为 `static let` |
@@ -834,5 +833,8 @@ let array = try people.toArray(encoder: encoder)
 | 4 个标量（干净数据） | 1.13 µs | 1.14 µs |
 | 枚举 + 标量 | 1.42 µs | 1.46 µs |
 | 含 `JCAny` 字段 | — | 约 12 µs（最贵） |
+| 嵌套模型 + 数组 + 字典（2026-12-18 release） | 4.9 µs | 7.8 µs（约 1.6×） |
+| 大数组（100 条嵌套模型，2026-12-18 release） | 401 µs | 624 µs（约 1.56×） |
+| 编码（嵌套模型，2026-12-18 release） | 3.8–4.5 µs | 4.5–5.0 µs（≈原生） |
 
 数据来源与完整基准见 [Design.md](Design.md) 附录 A。
