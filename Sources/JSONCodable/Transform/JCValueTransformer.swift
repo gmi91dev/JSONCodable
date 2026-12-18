@@ -58,7 +58,7 @@ public struct JCDataTransformer: JCValueTransformer {
 }
 
 /// 自定义闭包对
-public struct JCClosureTransformer<From, To>: JCValueTransformer, @unchecked Sendable {
+public struct JCClosureTransformer<From>: JCValueTransformer, @unchecked Sendable {
     private let fromJSON: @Sendable (JCAny) -> From?
     private let toJSON: @Sendable (From) -> JCAny?
 

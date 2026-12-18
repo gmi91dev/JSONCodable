@@ -69,3 +69,25 @@ struct AggOrder: Codable {
     let atPath = try JCDecoder.decode(AggPage.self, atPath: "data", from: wrapped)
     #expect(atPath.orders.first?.id == "A")
 }
+
+// ============================================================================
+// 错误路径
+// ============================================================================
+
+@Test func 非法JSON抛错() {
+    #expect(throws: DecodingError.self) {
+        _ = try JCDecoder().decode(AggPage.self, from: Data("not json".utf8))
+    }
+}
+
+@Test func 非法JSON字符串也抛错() {
+    #expect(throws: DecodingError.self) {
+        _ = try JCDecoder().decode(AggPage.self, from: "not json")
+    }
+}
+
+@Test func atPath路径不存在抛错() {
+    #expect(throws: DecodingError.self) {
+        _ = try JCDecoder().decode(AggPage.self, atPath: "data.notThere", from: Data("{}".utf8))
+    }
+}

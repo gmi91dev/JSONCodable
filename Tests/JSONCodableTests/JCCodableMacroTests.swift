@@ -460,3 +460,52 @@ private func expandJCCodableWithDiagnostics(_ source: String) throws -> (code: S
     #expect(diagnostics.contains { $0.contains("只支持 struct") })
     #expect(code.isEmpty)
 }
+
+// ============================================================================
+// 覆盖补齐：宏组合
+// ============================================================================
+
+@Test func JCEncodable加格式也能生成编码() throws {
+    let (code, _) = try expandMacro("""
+    @JCEncodable
+    struct User {
+        var name: String = ""
+        @JCFormat(.iso8601)
+        var date: Date
+    }
+    """, kind: .encodable)
+    #expect(code.contains("jcEncodeFormatted"))
+    #expect(!code.contains("init(from decoder"))
+}
+
+@Test func 自定义CodingKeys加格式也能用() throws {
+    let code = try expandJCCodable("""
+    @JCCodable
+    struct User {
+        @JCFormat(.iso8601)
+        var createdAt: Date = Date(timeIntervalSince1970: 0)
+        enum CodingKeys: String, CodingKey {
+            case createdAt = "created_at"
+        }
+    }
+    """)
+    // 用户自己声明了 CodingKeys -> 宏不再生成
+    #expect(!code.contains("enum CodingKeys"))
+    // 用用户声明的 case 名
+    #expect(code.contains("forKey: .createdAt"))
+    #expect(code.contains("jcDecodeFormatted"))
+}
+
+@Test func 带格式的属性不传强转参数() throws {
+    let code = try expandJCCodable("""
+    @JCCodable
+    struct User {
+        @JCCoerce(.scalar)
+        @JCFormat(.iso8601)
+        var date: Date = Date(timeIntervalSince1970: 0)
+    }
+    """)
+    #expect(code.contains("jcDecodeFormatted"))
+    // 格式分支不带 coercion 参数
+    #expect(!code.contains("coercion:"))
+}

@@ -138,3 +138,49 @@ struct CustomDecodedModel: Codable {
     #expect(m.name == "x")
     #expect(m.nick == nil)
 }
+
+// ============================================================================
+// 编码失败路径
+// ============================================================================
+
+struct NilTransformer: JCValueTransformer {
+    func transformFromJSON(_ value: JCAny) -> Any? { nil }
+    func transformToJSON(_ value: Any) -> JCAny? { nil }
+}
+
+@JCCodable
+struct NilFormatEncodeModel: Codable {
+    @JCFormat(.custom(NilTransformer()))
+    var x: Int = 0
+}
+
+struct NaNModel: Codable {
+    var d: Double = .nan
+}
+
+@Test func 转换器返回nil时编码抛错() {
+    #expect(throws: EncodingError.self) {
+        _ = try NilFormatEncodeModel().toJSONString()
+    }
+}
+
+@Test func NaN编码抛错() {
+    #expect(throws: EncodingError.self) {
+        _ = try NaNModel().toJSONString()
+    }
+}
+
+@Test func 编码失败也有明确错误_不是静默成功() {
+    #expect(throws: EncodingError.self) {
+        _ = try NaNModel().toJSONData()
+    }
+    #expect(throws: EncodingError.self) {
+        _ = try NaNModel().toDictionary()
+    }
+}
+
+@Test func toDictionary顶层不是字典时抛错() {
+    #expect(throws: EncodingError.self) {
+        _ = try [1, 2].toDictionary()
+    }
+}

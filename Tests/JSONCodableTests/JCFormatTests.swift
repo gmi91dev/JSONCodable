@@ -139,3 +139,80 @@ struct OptionalOnlyModel: Codable {
     let json = try OptionalOnlyModel().toJSONString()
     #expect(json.contains("\"nick\":null"))
 }
+
+// ============================================================================
+// 其余内置格式
+// ============================================================================
+
+@JCCodable
+struct FormatVariantsModel: Codable {
+    @JCFormat(.iso8601WithMillis)
+    var withMillis: Date = Date(timeIntervalSince1970: 0)
+    @JCFormat(.dateOnly)
+    var day: Date = Date(timeIntervalSince1970: 0)
+    @JCFormat(.dateTime)
+    var dateTime: Date = Date(timeIntervalSince1970: 0)
+    @JCFormat(.date("yyyy/MM/dd"))
+    var custom: Date = Date(timeIntervalSince1970: 0)
+    @JCFormat(.timestampSeconds)
+    var seconds: Date = Date(timeIntervalSince1970: 0)
+}
+
+@Test func 其余内置格式能编码() throws {
+    let json = try FormatVariantsModel().toJSONString()
+    let obj = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+    #expect(obj?["withMillis"] as? String == "1970-01-01T00:00:00.000Z")
+    #expect(obj?["day"] as? String == "1970-01-01")
+    #expect(obj?["dateTime"] as? String == "1970-01-01 00:00:00")
+    #expect(obj?["custom"] as? String == "1970/01/01")
+    #expect(obj?["seconds"] as? Int == 0)
+}
+
+@Test func 其余内置格式能解码() throws {
+    let json = #"{"withMillis":"1970-01-01T00:00:00.000Z","day":"1970-01-01","dateTime":"1970-01-01 00:00:00","custom":"1970/01/01","seconds":0}"#
+    let m = try JSONDecoder().decode(FormatVariantsModel.self, from: Data(json.utf8))
+    let epoch = Date(timeIntervalSince1970: 0)
+    #expect(m.withMillis == epoch)
+    #expect(m.day == epoch)
+    #expect(m.dateTime == epoch)
+    #expect(m.custom == epoch)
+    #expect(m.seconds == epoch)
+}
+
+// ============================================================================
+// 内置转换器
+// ============================================================================
+
+@JCCodable
+struct URLDataModel: Codable {
+    @JCFormat(.custom(JCURLTransformer(prefix: "https://")))
+    var url: URL = URL(string: "https://example.com")!
+    @JCFormat(.custom(JCDataTransformer()))
+    var data: Data = Data()
+}
+
+@Test func URL和Data转换器能解码() throws {
+    let m = try JSONDecoder().decode(URLDataModel.self, from: Data(#"{"url":"example.com/x","data":"aGk="}"#.utf8))
+    #expect(m.url == URL(string: "https://example.com/x"))
+    #expect(m.data == Data("hi".utf8))
+}
+
+@Test func URL和Data转换器能编码() throws {
+    let json = try URLDataModel().toJSONString()
+    let obj = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+    #expect(obj?["url"] as? String == "https://example.com")
+    #expect(obj?["data"] as? String == "")
+}
+
+@JCCodable
+struct ClosureModel: Codable {
+    @JCFormat(.custom(JCClosureTransformer(fromJSON: { $0.intValue.map(String.init) },
+                                            toJSON: { (s: String) in JCAny(Int(s) ?? 0) })))
+    var num: String = ""
+}
+
+@Test func 闭包转换器双向生效() throws {
+    let m = try JSONDecoder().decode(ClosureModel.self, from: Data(#"{"num":5}"#.utf8))
+    #expect(m.num == "5")
+    #expect(try m.toJSONString() == #"{"num":5}"#)
+}

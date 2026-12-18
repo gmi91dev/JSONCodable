@@ -347,3 +347,53 @@ struct TinyModel: Codable {
     let m = try JSONDecoder().decode(Int32Model.self, from: Data(#"{"count":"9999999999"}"#.utf8))
     #expect(m.count == 0)
 }
+
+// ============================================================================
+// 覆盖补齐：scalarAndStringifiedJSON / 不生效的属性
+// ============================================================================
+
+@JCCodable
+struct BothRulesModel: Codable {
+    @JCCoerce(.scalarAndStringifiedJSON)
+    var age: Int = 0
+    @JCCoerce(.scalarAndStringifiedJSON)
+    var list: [Int] = []
+}
+
+@Test func scalarAndStringifiedJSON_两样都能用() throws {
+    // 标量
+    let a = try JSONDecoder().decode(BothRulesModel.self, from: Data(#"{"age":"18"}"#.utf8))
+    #expect(a.age == 18)
+    // 字符串化的 JSON
+    let b = try JSONDecoder().decode(BothRulesModel.self, from: Data(#"{"list":"[1,2]"}"#.utf8))
+    #expect(b.list == [1, 2])
+}
+
+@JCCodable
+struct CoerceOnAnyModel: Codable {
+    @JCCoerce(.scalar)
+    var any: JCAny = .null
+}
+
+@Test func JCCoerce对JCAny不生效() throws {
+    // 标了 .scalar 也不强转 —— JCAny 原样拿到字符串 "123"
+    let m = try JSONDecoder().decode(CoerceOnAnyModel.self, from: Data(#"{"any":"123"}"#.utf8))
+    #expect(m.any.rawValue as? String == "123")
+}
+
+@JCCodable
+struct CoerceWithFormatModel: Codable {
+    // 标了强转，但同时有格式 —— 格式优先
+    @JCCoerce(.scalar)
+    @JCFormat(.iso8601)
+    var date: Date = Date(timeIntervalSince1970: 0)
+}
+
+@Test func JCCoerce对带格式的属性不生效_格式优先() throws {
+    // "18" 不是 ISO8601 日期；强转不该把 "18" 改成别的值 -> 用默认值
+    let m = try JSONDecoder().decode(CoerceWithFormatModel.self, from: Data(#"{"date":"18"}"#.utf8))
+    #expect(m.date == Date(timeIntervalSince1970: 0))
+    // 正常 ISO8601 还是按格式解
+    let ok = try JSONDecoder().decode(CoerceWithFormatModel.self, from: Data(#"{"date":"1970-01-01T00:00:00Z"}"#.utf8))
+    #expect(ok.date == Date(timeIntervalSince1970: 0))
+}
